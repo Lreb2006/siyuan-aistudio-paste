@@ -1,0 +1,29 @@
+{
+  "name": "siyuan-aistudio-paste",
+  "version": "1.1.0",
+  "author": "Lreb2006",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/Lreb2006/siyuan-aistudio-paste.git"
+  },
+  "description": "Fix broken KaTeX formulas and layout when pasting selections from Google AI Studio and AI chat web pages into SiYuan Note.",
+  "scripts": {
+    "build": "node scripts/build.mjs",
+    "test": "node scripts/build.mjs && node --test tests/converter.test.mjs"
+  },
+  "keywords": [
+    "siyuan-plugin",
+    "google-ai-studio",
+    "katex",
+    "latex",
+    "markdown",
+    "paste"
+  ],
+  "license": "MIT",
+  "devDependencies": {
+    "jsdom": "^26.0.0",
+    "katex": "^0.16.21",
+    "siyuan": "1.2.9",
+    "typescript": "^5.8.2"
+  }
+}

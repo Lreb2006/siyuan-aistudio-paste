@@ -1,0 +1,15 @@
+{
+  "pluginTitle": "AI Studio 选区智能粘贴",
+  "pasteCleanCommand": "智能清洗粘贴（修复 AI Studio / 网页公式）",
+  "convertedToast": "✨ 已自动修复选区公式与 Markdown 排版",
+  "settingEnabledTitle": "启用选区公式智能粘贴修复",
+  "settingEnabledDesc": "粘贴来自 Google AI Studio / Gemini 等网页的局部选区时，自动将破损的 rendered 代码块与 KaTeX 节点还原为标准 LaTeX 公式和整洁 Markdown。",
+  "settingGeneralKatexTitle": "兼容其他含 KaTeX / MathJax 公式的网页",
+  "settingGeneralKatexDesc": "开启后，从 ChatGPT、Claude、DeepSeek、Kimi、知乎等包含标准 KaTeX / MathJax 公式标注的网页复制局部内容时，也会自动还原公式排版。",
+  "settingFixCjkBoldTitle": "修复中文引号/括号加粗语法",
+  "settingFixCjkBoldDesc": "自动修复如 **“减去一项，再补回一项”** 因紧邻中文字符导致无法渲染为粗体的问题。",
+  "settingCleanRedirectTitle": "清理解包 Google 重定向链接",
+  "settingCleanRedirectDesc": "将 google.com/url?q=... 跳转包装链接自动还原为真实目标网址。",
+  "settingShowToastTitle": "转换时显示轻提示",
+  "settingShowToastDesc": "每次成功拦截并修复网页选区粘贴后，在思源笔记右上角显示简短提示。"
+}
