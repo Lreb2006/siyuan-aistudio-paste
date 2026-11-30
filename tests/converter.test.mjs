@@ -630,4 +630,162 @@ test("13. ChatGPT plain-text Copy button (rawHTML empty) converts \\(...\\)/\\[.
   }
 });
 
+test("14. AI Studio regression: code.rendered inline code (const a = $1, <br>), task list checked boxes, code language detection, & Mermaid header", () => {
+  const aiStudioHTML = `
+    <ms-cmark-node>
+      <p>这是一段包含<strong>加粗文本</strong>和行内代码(<code class="rendered">const a = $1</code>) 的混合段落。</p>
+      <table>
+        <thead><tr><th>左对齐</th><th>居中对齐</th><th>右对齐</th></tr></thead>
+        <tbody>
+          <tr><td>正则表达式</td><td><code class="rendered">/\\$\\$[\\s\\S]*?\\$\\$/g</code></td><td>包含管道符 a | b</td></tr>
+          <tr><td>思源文档</td><td><code class="rendered">lute.Md2BlockDOM()</code></td><td>预算：$1,200</td></tr>
+        </tbody>
+      </table>
+      <ol>
+        <li><p>无序子项：</p>
+          <pre><code>// 列表内的代码块测试
+const fixPaste = (html) =&gt; html.replace(/\\u00A0/g, ' ');</code></pre>
+        </li>
+        <li><p>任务列表：</p>
+          <ul>
+            <li><input type="checkbox" aria-checked="true" disabled=""> 已完成：识别行内节点并还原为 <code class="rendered">$...$</code></li>
+            <li><input type="checkbox" disabled=""> 待开发：修复表格单元格内的 <code class="rendered">|</code> 与 <code class="rendered">&lt;br&gt;</code> 换行丢失问题</li>
+          </ul>
+        </li>
+      </ol>
+      <ms-code-block>
+        <mat-expansion-panel-header>
+          <button><mat-icon>code</mat-icon><span>Python</span></button>
+          <button><mat-icon>content_copy</mat-icon></button>
+        </mat-expansion-panel-header>
+        <pre><code>import re
+
+def clean_markdown(text: str) -&gt; str:
+    return text</code></pre>
+      </ms-code-block>
+      <ms-code-block>
+        <div class="header"><span>图表</span></div>
+        <img src="data:image/png;base64,abc" alt="flow">
+      </ms-code-block>
+      <details>
+        <summary>折叠块</summary>
+        <ul><li>折叠块内部的内容：包含一段 <code class="rendered">inline code</code>。</li></ul>
+      </details>
+    </ms-cmark-node>
+  `;
+
+  assert.equal(shouldTransformClipboard(aiStudioHTML, "", ""), true);
+
+  const md = convertClipboardToMarkdown(aiStudioHTML, "", {
+    domParser,
+    lute: realLuteFactory ? realLuteFactory() : null,
+  });
+
+  // Inline <code class="rendered"> must stay wrapped in backticks (not flattened to <span>!)
+  assert.ok(md.includes("`const a = $1`"), `Inline code $1 must stay code:\n${md}`);
+  assert.ok(md.includes("lute.Md2BlockDOM()"), `Got:\n${md}`);
+  assert.ok(md.includes("`inline code`"), `Details inline code must stay code:\n${md}`);
+  assert.ok(md.includes("`<br>`"), `Inline code <br> must stay \`<br>\` without breaking line:\n${md}`);
+  assert.ok(!md.includes("<br>\n换行丢失问题"), `<br> must not create literal newline:\n${md}`);
+
+  // Checked checkbox preserved via aria-checked="true"
+  assert.ok(/\[[Xx]\] 已完成/.test(md), `Checked task item must be [X] or [x]:\n${md}`);
+
+  // Automatic code language detection for AI Studio <mat-expansion-panel-header> and bare <pre>
+  assert.ok(md.includes("```python\nimport re"), `AI Studio mat-expansion-panel-header Python must detect python:\n${md}`);
+  assert.ok(/```javascript\n[ \t]*\/\/ 列表内的代码块测试/.test(md), `Bare JS pre must infer javascript:\n${md}`);
+
+  // Mermaid <ms-code-block> header "图表" stripped, image preserved
+  assert.ok(!/(?:^|\n)图表(?:\n|$)/.test(md), `Mermaid header '图表' should be stripped:\n${md}`);
+  assert.ok(md.includes("![flow](data:image/png;base64,abc)"), `Mermaid image should be preserved:\n${md}`);
+});
+
+test("15. ChatGPT Copy-button dual HTML+plainText syncs languages, infers languages on HTML-only, and joins split-<span> math", () => {
+  const html = `
+    <div data-message-author-role="assistant">
+      <p>设函数 <span>\\(</span><span>f(x)=x^2+2x+1</span><span>\\)</span>，其导数为 \\(f'(x)=2x+2\\)。</p>
+      <pre><code>import numpy as np
+
+def softmax(x):
+    return np.exp(x) / np.sum(np.exp(x))</code></pre>
+      <pre><code>const data = { title: "test", enabled: true };
+function handlePaste(event) {
+    console.log(data, event);
+}</code></pre>
+      <pre><code>&lt;div class="container"&gt;
+    &lt;strong&gt;加粗&lt;/strong&gt;
+&lt;/div&gt;</code></pre>
+      <pre><code>\\begin{aligned}
+f(x)&amp;=x^2+2x+1\\\\
+f'(x)&amp;=2x+2
+\\end{aligned}</code></pre>
+      <pre><code>第一行
+    缩进四个空格</code></pre>
+    </div>
+  `;
+
+  const plainWithFences = [
+    "设函数 \\(f(x)=x^2+2x+1\\)",
+    "",
+    "```python",
+    "import numpy as np",
+    "",
+    "def softmax(x):",
+    "    return np.exp(x) / np.sum(np.exp(x))",
+    "```",
+    "",
+    "```javascript",
+    "const data = { title: \"test\", enabled: true };",
+    "function handlePaste(event) {",
+    "    console.log(data, event);",
+    "}",
+    "```",
+    "",
+    "```html",
+    "<div class=\"container\">",
+    "    <strong>加粗</strong>",
+    "</div>",
+    "```",
+    "",
+    "```latex",
+    "\\begin{aligned}",
+    "f(x)&=x^2+2x+1\\\\",
+    "f'(x)&=2x+2",
+    "\\end{aligned}",
+    "```",
+    "",
+    "```",
+    "第一行",
+    "    缩进四个空格",
+    "```",
+  ].join("\n");
+
+  const lute = realLuteFactory ? realLuteFactory() : null;
+
+  // Case A: Both HTML and fenced plainText available
+  const mdSynced = convertClipboardToMarkdown(html, plainWithFences, { domParser, lute });
+  assert.ok(mdSynced.includes("设函数 $f(x)=x^2+2x+1$，其导数为 $f'(x)=2x+2$。"), `Split-span math:\n${mdSynced}`);
+  assert.ok(mdSynced.includes("```python\nimport numpy as np"), `Synced python:\n${mdSynced}`);
+  assert.ok(mdSynced.includes("```javascript\nconst data ="), `Synced javascript:\n${mdSynced}`);
+  assert.ok(mdSynced.includes("```html\n<div class=\"container\">"), `Synced html:\n${mdSynced}`);
+  assert.ok(mdSynced.includes("```latex\n\\begin{aligned}"), `Synced latex:\n${mdSynced}`);
+  assert.ok(mdSynced.includes("```\n第一行"), `Unlabeled block must stay unlabeled:\n${mdSynced}`);
+
+  // Case B: Empty plainText (browser selection inside <pre><code> without plain fences) — content inference!
+  const mdInferred = convertClipboardToMarkdown(html, "", { domParser, lute });
+  assert.ok(mdInferred.includes("```python\nimport numpy as np"), `Inferred python:\n${mdInferred}`);
+  assert.ok(mdInferred.includes("```javascript\nconst data ="), `Inferred javascript:\n${mdInferred}`);
+  assert.ok(mdInferred.includes("```html\n<div class=\"container\">"), `Inferred html:\n${mdInferred}`);
+  assert.ok(mdInferred.includes("```latex\n\\begin{aligned}"), `Inferred latex:\n${mdInferred}`);
+  assert.ok(mdInferred.includes("```\n第一行"), `Plain Chinese text block must not get bogus language:\n${mdInferred}`);
+
+  if (lute) {
+    const dom = lute.Md2BlockDOM(mdInferred);
+    const inlineMaths = dom.match(/data-type="[^"]*inline-math[^"]*"/g) || [];
+    const codeBlocks = dom.match(/data-type="NodeCodeBlock"/g) || [];
+    assert.equal(inlineMaths.length, 2, `Should render both inline formulas:\n${mdInferred}`);
+    assert.equal(codeBlocks.length, 5, `LaTeX code block must stay NodeCodeBlock:\n${mdInferred}`);
+  }
+});
+
 

@@ -30,7 +30,7 @@ const converterJS = transpileTSFile(path.join(rootDir, "src", "converter.ts"));
 const indexJS = transpileTSFile(path.join(rootDir, "src", "index.ts"));
 
 const banner = `/*!
- * siyuan-aistudio-paste v1.2.0
+ * siyuan-aistudio-paste v1.2.1
  * Fix broken KaTeX/LaTeX formulas, CodeMirror blocks & layout when pasting from Google AI Studio / ChatGPT / AI chat web pages.
  * MIT License
  */`;

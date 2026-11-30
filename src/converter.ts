@@ -71,6 +71,10 @@ const ICON_NOISE_TEXTS = new Set([
   "编辑",
   "share",
   "more_vert",
+  "code",
+  "图表",
+  "diagram",
+  "preview",
   "use code with caution.",
   "use code with caution",
 ]);
@@ -330,9 +334,75 @@ export function repairSplitInlineMathParagraphs(root: HTMLElement): void {
   }
 }
 
+const KNOWN_CODE_LANGUAGES = new Set([
+  "python",
+  "javascript",
+  "typescript",
+  "html",
+  "xml",
+  "css",
+  "scss",
+  "less",
+  "json",
+  "yaml",
+  "toml",
+  "sql",
+  "bash",
+  "shell",
+  "powershell",
+  "cpp",
+  "c",
+  "csharp",
+  "fsharp",
+  "java",
+  "go",
+  "rust",
+  "ruby",
+  "php",
+  "swift",
+  "kotlin",
+  "scala",
+  "r",
+  "matlab",
+  "lua",
+  "perl",
+  "dart",
+  "latex",
+  "markdown",
+  "mermaid",
+  "dockerfile",
+  "makefile",
+  "nginx",
+  "graphql",
+  "diff",
+  "ini",
+  "text",
+  "vue",
+  "jsx",
+  "tsx",
+  "svelte",
+  "asm",
+  "haskell",
+  "elixir",
+  "clojure",
+  "zig",
+  "groovy",
+  "objectivec",
+  "solidity",
+  "protobuf",
+  "prisma",
+  "cmake",
+  "batch",
+  "cmd",
+]);
+
 const LANGUAGE_ALIASES: Record<string, string> = {
   "c++": "cpp",
+  cxx: "cpp",
+  cc: "cpp",
+  hpp: "cpp",
   "c#": "csharp",
+  cs: "csharp",
   "f#": "fsharp",
   "纯文本": "text",
   "plain text": "text",
@@ -342,7 +412,19 @@ const LANGUAGE_ALIASES: Record<string, string> = {
   ts: "typescript",
   py: "python",
   sh: "bash",
+  zsh: "bash",
+  shell: "bash",
   tex: "latex",
+  katex: "latex",
+  yml: "yaml",
+  md: "markdown",
+  ps1: "powershell",
+  pwsh: "powershell",
+  rb: "ruby",
+  rs: "rust",
+  kt: "kotlin",
+  golang: "go",
+  htm: "html",
 };
 
 function normalizeLanguageName(raw: string): string {
@@ -357,20 +439,25 @@ function normalizeLanguageName(raw: string): string {
   return "";
 }
 
+function normalizeKnownLanguageName(raw: string): string {
+  const normalized = normalizeLanguageName(raw);
+  return normalized && KNOWN_CODE_LANGUAGES.has(normalized) ? normalized : "";
+}
+
 function detectLanguageInHeaderElement(header: Element): string {
   const clone = header.cloneNode(true) as HTMLElement;
-  clone.querySelectorAll("button, mat-icon, svg, .material-icons, .google-symbols").forEach((n) => n.remove());
+  clone.querySelectorAll("mat-icon, svg, .material-icons, .google-symbols").forEach((n) => n.remove());
 
   const leafCandidates = [
     ...Array.from(clone.querySelectorAll("*")).filter((el) => el.children.length === 0),
     clone,
   ];
   for (const cand of leafCandidates) {
-    const lang = normalizeLanguageName(cand.textContent || "");
+    const lang = normalizeKnownLanguageName(cand.textContent || "");
     if (lang) return lang;
   }
   for (const line of (clone.textContent || "").split(/\r?\n/)) {
-    const lang = normalizeLanguageName(line);
+    const lang = normalizeKnownLanguageName(line);
     if (lang) return lang;
   }
   return "";
@@ -396,10 +483,19 @@ function detectCodeLanguage(container: Element, codeEl?: Element | null): string
       const normalized = normalizeLanguageName(langMatch[1]);
       if (normalized) return normalized;
     }
+    if (/\bhljs\b/i.test(cls)) {
+      for (const tok of cls.split(/\s+/)) {
+        if (!tok || tok.toLowerCase() === "hljs") continue;
+        const normalized = normalizeKnownLanguageName(tok);
+        if (normalized) return normalized;
+      }
+    }
   }
 
   // Check AI Studio / Gemini / ChatGPT code block header span or leading bar before code/cm-editor
   const headerSelectors = [
+    "mat-expansion-panel-header",
+    "header",
     ".code-block-header",
     ".code-header",
     ".header",
@@ -419,6 +515,140 @@ function detectCodeLanguage(container: Element, codeEl?: Element | null): string
     }
     const lang = detectLanguageInHeaderElement(child);
     if (lang) return lang;
+  }
+
+  return "";
+}
+
+interface PlainTextCodeBlock {
+  lang: string;
+  norm: string;
+  used: boolean;
+}
+
+function extractPlainTextCodeBlocks(plainText: string): PlainTextCodeBlock[] {
+  if (!plainText) return [];
+  const blocks: PlainTextCodeBlock[] = [];
+  const fenceRe = /(?:^|\n)[ \t]*```([a-z0-9_+#.-]+)?[ \t]*\r?\n([\s\S]*?)\r?\n[ \t]*```(?=[ \t]*(?:\r?\n|$))/g;
+  let match: RegExpExecArray | null;
+  while ((match = fenceRe.exec(plainText)) !== null) {
+    const lang = match[1] ? normalizeLanguageName(match[1]) : "";
+    const norm = (match[2] || "").replace(/\s+/g, " ").trim();
+    if (lang && norm) {
+      blocks.push({ lang, norm, used: false });
+    }
+  }
+  return blocks;
+}
+
+function matchPlainTextCodeLanguage(rawCode: string, plainBlocks: PlainTextCodeBlock[]): string {
+  if (plainBlocks.length === 0) return "";
+  const norm = rawCode.replace(/\s+/g, " ").trim();
+  if (!norm) return "";
+
+  for (const block of plainBlocks) {
+    if (!block.used && block.norm === norm) {
+      block.used = true;
+      return block.lang;
+    }
+  }
+  if (norm.length >= 24) {
+    for (const block of plainBlocks) {
+      if (!block.used && (block.norm.includes(norm) || norm.includes(block.norm))) {
+        block.used = true;
+        return block.lang;
+      }
+    }
+  }
+  return "";
+}
+
+function inferCodeLanguageFromContent(rawCode: string): string {
+  const code = rawCode.trim();
+  if (!code) return "";
+
+  if (/\\begin\{(?:aligned|align\*?|equation\*?|cases|pmatrix|bmatrix|Bmatrix|vmatrix|matrix|gather\*?|split)\}/.test(code)) {
+    return "latex";
+  }
+
+  if (
+    /^<!doctype\s+html\b/i.test(code) ||
+    /^<(?:html|head|body|div|span|section|article|main|header|footer|table|form|ul|ol|nav|p|script|style)\b[^>]*>[\s\S]*<\/[a-z][a-z0-9-]*>\s*$/i.test(
+      code
+    )
+  ) {
+    return "html";
+  }
+
+  if (
+    /(?:^|\n)[ \t]*(?:def\s+\w+\s*\([^)]*\)\s*(?:->\s*[^:\n]+)?:\s*(?:#.*)?$|from\s+[a-zA-Z_][\w.]*\s+import\s+|import\s+(?:numpy|pandas|torch|re|os|sys|json|math|typing|pathlib|asyncio|datetime|collections)\b|if\s+__name__\s*==\s*["']__main__["']\s*:)/m.test(
+      code
+    )
+  ) {
+    return "python";
+  }
+
+  if (
+    /(?:^|\n)[ \t]*(?:export\s+)?(?:interface|type)\s+[A-Z]\w*/m.test(code) ||
+    (/\b(?:const|let|function)\b/.test(code) &&
+      /:\s*(?:string|number|boolean|unknown|void|never|Record<|Promise<|Array<)/.test(code))
+  ) {
+    return "typescript";
+  }
+
+  if (
+    /(?:^|\n)[ \t]*(?:export\s+)?(?:async\s+)?function\s+\w+\s*\(|(?:^|\n)[ \t]*(?:const|let|var)\s+\w+\s*=[\s\S]*(?:=>|\{|\()|\bconsole\.(?:log|error|warn)\(/m.test(
+      code
+    )
+  ) {
+    return "javascript";
+  }
+
+  if (
+    /(?:^|\n)[ \t]*#include\s*[<"]|\b(?:std::|cout\s*<<|printf\s*\(|int\s+main\s*\()|(?:^|\n)[ \t]*(?:int|void|double|float|bool|long|unsigned|U64|uint\d+_t)\s+\w+\s*\([^)]*\)\s*\{/m.test(
+      code
+    )
+  ) {
+    return "cpp";
+  }
+
+  if ((code.startsWith("{") && code.endsWith("}")) || (code.startsWith("[") && code.endsWith("]"))) {
+    if (code.includes(":")) {
+      try {
+        JSON.parse(code);
+        return "json";
+      } catch {
+        // Not valid JSON
+      }
+    }
+  }
+
+  if (
+    /^\s*(?:SELECT|INSERT\s+INTO|UPDATE\s+\w+\s+SET|DELETE\s+FROM|CREATE\s+TABLE|ALTER\s+TABLE)\b[\s\S]*\b(?:FROM|VALUES|WHERE|TABLE|SET)\b/i.test(
+      code
+    )
+  ) {
+    return "sql";
+  }
+
+  if (/^#!\/(?:usr\/bin\/env\s+)?(?:ba|z)?sh\b/.test(code)) {
+    return "bash";
+  }
+
+  if (/^\s*package\s+\w+/m.test(code) && /\bfunc\s+/.test(code)) {
+    return "go";
+  }
+
+  if (/(?:^|\n)[ \t]*(?:pub\s+)?fn\s+\w+\s*\(/.test(code) && /\b(?:let\s+mut|impl\s+|->\s*)/.test(code)) {
+    return "rust";
+  }
+
+  if (/(?:^|\n)[ \t]*(?:public|private|protected)\s+class\s+\w+/.test(code)) {
+    return "java";
+  }
+
+  if (/^[ \t]*(?:[.#@][\w-]+|[a-z]+)[^{]*\{\s*[a-z-]+\s*:\s*[^;]+;/im.test(code) && !/<[a-z]/i.test(code)) {
+    return "css";
   }
 
   return "";
@@ -463,17 +693,39 @@ function buildCleanPre(doc: Document, lang: string, rawCode: string): HTMLPreEle
   return cleanPre;
 }
 
-function normalizeCodeBlocks(doc: Document, root: HTMLElement): void {
+function resolveCodeLanguage(
+  explicitLang: string,
+  rawCode: string,
+  plainBlocks: PlainTextCodeBlock[]
+): string {
+  return (
+    explicitLang ||
+    matchPlainTextCodeLanguage(rawCode, plainBlocks) ||
+    inferCodeLanguageFromContent(rawCode)
+  );
+}
+
+function normalizeCodeBlocks(doc: Document, root: HTMLElement, plainText = ""): void {
+  const plainBlocks = extractPlainTextCodeBlocks(plainText);
+
   const wrappers = Array.from(root.querySelectorAll("ms-code-block, code-block"));
   for (const wrapper of wrappers) {
     if (!wrapper.isConnected) continue;
     const pre = wrapper.querySelector("pre");
-    if (!pre || pre.querySelector(".katex, annotation")) continue;
+    if (!pre) {
+      // Mermaid / visual diagram blocks rendered as <img> / <svg> inside <ms-code-block>:
+      // strip header bar noise (e.g. "图表", "Diagram") while keeping the graphic itself
+      wrapper
+        .querySelectorAll('.code-block-header, .code-header, mat-expansion-panel-header, header, [class*="header"]')
+        .forEach((h) => h.remove());
+      continue;
+    }
+    if (pre.querySelector(".katex, annotation")) continue;
 
     const code = pre.querySelector("code");
     const cmContent = pre.querySelector(".cm-content");
-    const lang = detectCodeLanguage(wrapper, code);
     const rawCode = extractCodeBlockText(cmContent || code || pre);
+    const lang = resolveCodeLanguage(detectCodeLanguage(wrapper, code), rawCode, plainBlocks);
 
     wrapper.replaceWith(buildCleanPre(doc, lang, rawCode));
   }
@@ -486,19 +738,20 @@ function normalizeCodeBlocks(doc: Document, root: HTMLElement): void {
 
     const code = pre.querySelector("code");
     const cmContent = pre.querySelector(".cm-content");
-    const lang = detectCodeLanguage(pre, code);
+    const explicitLang = detectCodeLanguage(pre, code);
 
     let codeBody: Element = cmContent || code || pre;
     if (codeBody === pre) {
       // Strip header bars before reading text if there is no inner <code> / .cm-content
       const clone = pre.cloneNode(true) as HTMLElement;
       clone.querySelectorAll(
-        '.code-block-header, .code-header, [class*="header"], button, mat-icon, svg, .material-icons, .google-symbols'
+        'mat-expansion-panel-header, header, .code-block-header, .code-header, [class*="header"], button, mat-icon, svg, .material-icons, .google-symbols'
       ).forEach((el) => el.remove());
       codeBody = clone;
     }
 
     const rawCode = extractCodeBlockText(codeBody);
+    const lang = resolveCodeLanguage(explicitLang, rawCode, plainBlocks);
     pre.replaceWith(buildCleanPre(doc, lang, rawCode));
   }
 
@@ -507,9 +760,21 @@ function normalizeCodeBlocks(doc: Document, root: HTMLElement): void {
     if (!cm.isConnected || cm.closest("pre")) continue;
     if (cm.classList.contains("cm-content") && cm.closest(".cm-editor")) continue;
 
-    const lang = detectCodeLanguage(cm.parentElement || cm, cm);
     const rawCode = extractCodeBlockText(cm);
+    const lang = resolveCodeLanguage(detectCodeLanguage(cm.parentElement || cm, cm), rawCode, plainBlocks);
     cm.replaceWith(buildCleanPre(doc, lang, rawCode));
+  }
+}
+
+function normalizeTaskListCheckboxes(root: HTMLElement): void {
+  for (const input of Array.from(root.querySelectorAll('input[type="checkbox"]'))) {
+    const ariaChecked = input.getAttribute("aria-checked") === "true";
+    const ancestorChecked = Boolean(
+      input.closest('[aria-checked="true"], .checked, .mat-mdc-checkbox-checked')
+    );
+    if ((input as HTMLInputElement).checked || ariaChecked || ancestorChecked) {
+      input.setAttribute("checked", "");
+    }
   }
 }
 
@@ -600,9 +865,18 @@ function tokenizeMathElements(doc: Document, root: HTMLElement): MathTokenEntry[
     root.querySelectorAll(`${MATH_SELECTOR}, [data-ms-katex-pre], pre.rendered, code.rendered`)
   );
 
-  // Filter to outermost math roots only (and skip inside real code blocks)
+  // Filter to outermost math roots only (and skip inside real code blocks or non-math <code>/<pre>)
   const mathRoots = candidates.filter((el) => {
     if (!el.isConnected) return false;
+    const tagLower = el.tagName.toLowerCase();
+    if (
+      (tagLower === "code" || tagLower === "pre") &&
+      !el.hasAttribute("data-ms-katex") &&
+      !el.hasAttribute("data-ms-katex-pre") &&
+      !el.querySelector(".katex, .katex-html, math, annotation, [data-math], [data-tex], [data-latex]")
+    ) {
+      return false;
+    }
     const preAncestor = el.closest("pre");
     if (preAncestor && preAncestor !== el && !preAncestor.classList.contains("rendered") && !preAncestor.querySelector(".katex, annotation")) {
       return false;
@@ -625,6 +899,15 @@ function tokenizeMathElements(doc: Document, root: HTMLElement): MathTokenEntry[
       // Partial selection inside .katex-html without <annotation> or <math>:
       // Read ONLY .katex-html (never concatenate .katex-mathml + .katex-html which causes x0x0 duplication!)
       const visualOnly = el.querySelector(".katex-html");
+      if (
+        !visualOnly &&
+        !el.classList.contains("katex") &&
+        el.tagName.toLowerCase() !== "ms-katex" &&
+        !el.hasAttribute("data-ms-katex") &&
+        !el.hasAttribute("data-ms-katex-pre")
+      ) {
+        continue;
+      }
       const fallbackText = ((visualOnly || el).textContent || "").trim();
       const span = doc.createElement("span");
       span.textContent = fallbackText;
@@ -671,19 +954,46 @@ function tokenizeLatexDelimitersInDOM(
   root: HTMLElement,
   entries: MathTokenEntry[]
 ): void {
-  // Normalize <br> inside leaf blocks containing display \[...\] (e.g. ChatGPT blockquotes)
+  // Normalize <br> and split <span> nodes inside leaf blocks containing \(...\) / \[...\]
   for (const el of Array.from(root.querySelectorAll(LEAF_BLOCK_SELECTOR))) {
     if (!el.isConnected || el.closest("pre, code, script, style, annotation, math")) continue;
     if (el.querySelector(NESTED_BLOCK_SELECTOR)) continue;
-    const brs = Array.from(el.querySelectorAll("br"));
-    if (brs.length === 0) continue;
     const text = el.textContent || "";
-    if (!/(?<!\\)\\\[[\s\S]+?\\\]/.test(text)) continue;
+    if (!LATEX_PAREN_BRACKET_RE.test(text)) continue;
 
-    for (const br of brs) {
-      br.replaceWith(doc.createTextNode("\n"));
+    let mutated = false;
+    if (/(?<!\\)\\\[[\s\S]+?\\\]/.test(text)) {
+      const brs = Array.from(el.querySelectorAll("br"));
+      if (brs.length > 0) {
+        for (const br of brs) {
+          br.replaceWith(doc.createTextNode("\n"));
+        }
+        mutated = true;
+      }
     }
-    el.normalize();
+
+    const spans = Array.from(el.querySelectorAll("span"));
+    if (spans.length > 0) {
+      const hasSemanticInside = spans.some((s) =>
+        Boolean(s.querySelector("code, strong, b, em, i, a, kbd, sub, sup, del, s, mark, img, svg"))
+      );
+      if (!hasSemanticInside) {
+        const hasSingleNodeMatch = Array.from(el.childNodes).some(
+          (n) => n.nodeType === 3 && LATEX_PAREN_BRACKET_RE.test(n.nodeValue || "")
+        );
+        if (!hasSingleNodeMatch) {
+          for (const span of spans.reverse()) {
+            if (!span.isConnected) continue;
+            span.replaceWith(...Array.from(span.childNodes));
+          }
+          mutated = true;
+        }
+      }
+    }
+
+    if (mutated) {
+      el.normalize();
+    }
   }
 
   const delimRe = /((?<!\\)\\\[([\s\S]+?)\\\])|((?<!\\)\\\(([^\n]+?)\\\))/g;
@@ -1183,8 +1493,11 @@ export function convertClipboardToMarkdown(
   // 1. Repair paragraphs if input HTML was already split by an earlier DOMParser pass
   repairSplitInlineMathParagraphs(root);
 
-  // 2. Clean code blocks before removing generic buttons/icons
-  normalizeCodeBlocks(doc, root);
+  // 2. Clean code blocks (using explicit attrs/headers, plainText fences, and syntax inference) before removing chrome
+  normalizeCodeBlocks(doc, root, plainText);
+
+  // 2b. Preserve aria-checked / CSS-checked task list checkboxes before stripping chrome
+  normalizeTaskListCheckboxes(root);
 
   // 3. Remove UI buttons, Material icons, Mermaid SVG CSS noise, and grounding noise
   removeUIChrome(root);

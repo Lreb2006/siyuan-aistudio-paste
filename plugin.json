@@ -2,7 +2,7 @@
   "name": "siyuan-aistudio-paste",
   "author": "Lreb2006",
   "url": "https://github.com/Lreb2006/siyuan-aistudio-paste",
-  "version": "1.2.0",
+  "version": "1.2.1",
   "minAppVersion": "3.0.0",
   "backends": [
     "all"
