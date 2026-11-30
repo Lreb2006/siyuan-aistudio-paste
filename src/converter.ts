@@ -38,7 +38,7 @@ const AI_STUDIO_HTML_RE =
   /<ms-(?:katex|cmark-node|code-block|thought-chunk|prompt-chunk|chat-turn|grounding)\b|<(?:pre|code)\b[^>]*\bclass\s*=\s*["'][^"']*\brendered\b|aistudio\.google\.com|<math-(?:inline|block)\b|<model-response\b|\bdata-math\s*=/i;
 
 const CHATGPT_HTML_RE =
-  /chatgpt-mermaid|utm_source=chatgpt|data-message-author-role|class\s*=\s*["'][^"']*\b(?:cm-content|cm-line|cm-editor)\b|\bdata-start\s*=\s*["']\d+["'][^>]*\bdata-end\s*=\s*["']\d+["']/i;
+  /chatgpt-mermaid|utm_source=chatgpt|data-message-author-role|class\s*=\s*["'][^"']*\b(?:cm-content|cm-line|cm-editor|md-code-block|md-code-block-banner|ds-markdown)\b|\bdata-start\s*=\s*["']\d+["'][^>]*\bdata-end\s*=\s*["']\d+["']/i;
 
 const GENERAL_MATH_HTML_RE =
   /class\s*=\s*["'][^"']*\b(?:katex|katex-display|katex-mathml|math-inline|math-block|math-display|MathJax)\b|<annotation\b[^>]*encoding\s*=\s*["']application\/x-tex["']|<\/?(?:[a-z0-9]+:)?math[\s>]|<mjx-container\b|\bdata-(?:tex|latex)\s*=|<script\b[^>]*type\s*=\s*["']math\/tex/i;
@@ -54,6 +54,11 @@ const ICON_NOISE_TEXTS = new Set([
   "copy",
   "copy code",
   "复制代码",
+  "复制",
+  "下载",
+  "运行",
+  "折叠",
+  "展开",
   "add to chat",
   "ask chatgpt",
   "询问 chatgpt",
@@ -492,10 +497,13 @@ function detectCodeLanguage(container: Element, codeEl?: Element | null): string
     }
   }
 
-  // Check AI Studio / Gemini / ChatGPT code block header span or leading bar before code/cm-editor
+  // Check AI Studio / Gemini / ChatGPT / DeepSeek code block header span or leading bar
   const headerSelectors = [
     "mat-expansion-panel-header",
     "header",
+    ".md-code-block-infostring",
+    ".md-code-block-banner",
+    ".md-code-block-banner-wrap",
     ".code-block-header",
     ".code-header",
     ".header",
@@ -567,6 +575,10 @@ function inferCodeLanguageFromContent(rawCode: string): string {
   const code = rawCode.trim();
   if (!code) return "";
 
+  if (/^\|[^\n|]+\|[^\n]*\r?\n\|[ \t:|-]+\|/m.test(code)) {
+    return "markdown";
+  }
+
   if (/\\begin\{(?:aligned|align\*?|equation\*?|cases|pmatrix|bmatrix|Bmatrix|vmatrix|matrix|gather\*?|split)\}/.test(code)) {
     return "latex";
   }
@@ -581,9 +593,11 @@ function inferCodeLanguageFromContent(rawCode: string): string {
   }
 
   if (
-    /(?:^|\n)[ \t]*(?:def\s+\w+\s*\([^)]*\)\s*(?:->\s*[^:\n]+)?:\s*(?:#.*)?$|from\s+[a-zA-Z_][\w.]*\s+import\s+|import\s+(?:numpy|pandas|torch|re|os|sys|json|math|typing|pathlib|asyncio|datetime|collections)\b|if\s+__name__\s*==\s*["']__main__["']\s*:)/m.test(
+    /(?:^|\n)[ \t]*(?:def\s+\w+\s*\([^)]*\)\s*(?:->\s*[^:\n]+)?:\s*(?:#.*)?$|from\s+[a-zA-Z_][\w.]*\s+import\s+|import\s+(?:numpy|pandas|torch|re|os|sys|json|math|typing|pathlib|asyncio|datetime|collections)\b|for\s+\w+(?:\s*,\s*\w+)*\s+in\s+(?:range|enumerate|zip)\s*\(|if\s+__name__\s*==\s*["']__main__["']\s*:)/m.test(
       code
-    )
+    ) ||
+    (/\.(?:zero_grad|backward|step)\(\)/.test(code) && /\bfor\b/.test(code)) ||
+    (/(?:^|\n)[ \t]*print\s*\(/m.test(code) && /(?:^|\n)[ \t]*(?:def|for|import)\b|\*\*/m.test(code))
   ) {
     return "python";
   }
@@ -654,6 +668,78 @@ function inferCodeLanguageFromContent(rawCode: string): string {
   return "";
 }
 
+const CODE_LINE_BLOCK_TAGS = new Set(["DIV", "P", "LI", "TR"]);
+
+function extractLinesFromCodeElement(el: Element): string {
+  const hasNestedLineBlocks = (node: Element): boolean =>
+    Array.from(node.children).some((c) => CODE_LINE_BLOCK_TAGS.has(c.tagName) || hasNestedLineBlocks(c));
+
+  const collect = (node: Node): string => {
+    if (node.nodeType === 3) {
+      return (node.nodeValue || "").replace(/\r\n/g, "\n").replace(/\u00A0/g, " ");
+    }
+    if (node.nodeType !== 1) return "";
+    const elem = node as HTMLElement;
+    const tag = elem.tagName;
+    if (tag === "BR") return "\n";
+
+    if (CODE_LINE_BLOCK_TAGS.has(tag)) {
+      if (hasNestedLineBlocks(elem)) {
+        const parts: string[] = [];
+        let inlineBuf = "";
+        const flushInline = () => {
+          if (inlineBuf !== "") {
+            parts.push(inlineBuf);
+            inlineBuf = "";
+          }
+        };
+        for (const child of Array.from(elem.childNodes)) {
+          if (child.nodeType === 1 && CODE_LINE_BLOCK_TAGS.has((child as Element).tagName)) {
+            flushInline();
+            parts.push(collect(child));
+          } else {
+            inlineBuf += collect(child);
+          }
+        }
+        flushInline();
+        return parts.join("\n");
+      }
+
+      // Single leaf line container: a lone <br> inside an empty line represents a blank line ""
+      const brs = Array.from(elem.querySelectorAll("br"));
+      if (brs.length === 1 && (elem.textContent || "").trim() === "") {
+        return "";
+      }
+      return Array.from(elem.childNodes).map(collect).join("");
+    }
+
+    return Array.from(elem.childNodes).map(collect).join("");
+  };
+
+  if (hasNestedLineBlocks(el)) {
+    const parts: string[] = [];
+    let inlineBuf = "";
+    const flushInline = () => {
+      if (inlineBuf !== "") {
+        parts.push(inlineBuf);
+        inlineBuf = "";
+      }
+    };
+    for (const child of Array.from(el.childNodes)) {
+      if (child.nodeType === 1 && CODE_LINE_BLOCK_TAGS.has((child as Element).tagName)) {
+        flushInline();
+        parts.push(collect(child));
+      } else {
+        inlineBuf += collect(child);
+      }
+    }
+    flushInline();
+    return parts.join("\n").replace(/\n+$/, "");
+  }
+
+  return Array.from(el.childNodes).map(collect).join("");
+}
+
 function extractCodeBlockText(codeRoot: Element): string {
   const clone = codeRoot.cloneNode(true) as HTMLElement;
   clone.querySelectorAll("button, mat-icon, svg, .material-icons, .google-symbols").forEach((n) => n.remove());
@@ -667,19 +753,51 @@ function extractCodeBlockText(codeRoot: Element): string {
     return lines.join("\n").replace(/\n+$/, "");
   }
 
-  for (const br of Array.from(clone.querySelectorAll("br"))) {
-    br.replaceWith(clone.ownerDocument.createTextNode("\n"));
+  return extractLinesFromCodeElement(clone);
+}
+
+function recoverCollapsedCodeFromPlainText(rawCode: string, plainText: string): string {
+  if (rawCode.includes("\n") || rawCode.trim().length < 16 || !plainText || !plainText.includes("\n")) {
+    return rawCode;
   }
 
-  const childDivs = Array.from(clone.children).filter((c) => c.tagName === "DIV");
-  if (childDivs.length > 1 && childDivs.length === clone.children.length && !clone.querySelector("pre")) {
-    return childDivs
-      .map((d) => (d.textContent || "").replace(/\r\n/g, "\n").replace(/\u00A0/g, " "))
-      .join("\n")
-      .replace(/\n+$/, "");
+  const sig = rawCode.replace(/\s+/g, "");
+  if (sig.length < 16) return rawCode;
+
+  const origIdx: number[] = [];
+  let compactPlain = "";
+  for (let i = 0; i < plainText.length; i++) {
+    const ch = plainText[i];
+    if (!/\s/.test(ch)) {
+      compactPlain += ch;
+      origIdx.push(i);
+    }
   }
 
-  return (clone.textContent || "").replace(/\r\n/g, "\n").replace(/\u00A0/g, " ");
+  const pos = compactPlain.indexOf(sig);
+  if (pos === -1) return rawCode;
+
+  let start = origIdx[pos];
+  const end = origIdx[pos + sig.length - 1] + 1;
+  const lineStart = plainText.lastIndexOf("\n", start - 1) + 1;
+  if (/^[ \t]*$/.test(plainText.slice(lineStart, start))) {
+    start = lineStart;
+  }
+
+  let candidate = plainText.slice(start, end).replace(/\r\n/g, "\n");
+  if (!candidate.includes("\n")) return rawCode;
+
+  // Dedent any uniform extra blockquote/list indentation captured on multi-line blocks
+  const lines = candidate.split("\n");
+  const nonEmptyIndents = lines
+    .filter((l) => l.trim() !== "")
+    .map((l) => (l.match(/^[ \t]*/) || [""])[0].length);
+  const minIndent = nonEmptyIndents.length > 0 ? Math.min(...nonEmptyIndents) : 0;
+  if (minIndent > 0) {
+    candidate = lines.map((l) => l.slice(minIndent)).join("\n");
+  }
+
+  return candidate.replace(/\n+$/, "");
 }
 
 function buildCleanPre(doc: Document, lang: string, rawCode: string): HTMLPreElement {
@@ -705,10 +823,40 @@ function resolveCodeLanguage(
   );
 }
 
+function consumePrecedingCodeHeader(pre: Element): string {
+  let prev: Element | null = pre.previousElementSibling;
+  while (prev && (prev.textContent || "").trim() === "" && !prev.querySelector("img, svg, pre, code")) {
+    prev = prev.previousElementSibling;
+  }
+  if (!prev) return "";
+  if (/^H[1-6]$/.test(prev.tagName)) return "";
+  if (prev.querySelector("pre, code, table, ul, ol, blockquote, img, svg[width]")) return "";
+  if ((prev.textContent || "").trim().length > 80) return "";
+
+  const clone = prev.cloneNode(true) as HTMLElement;
+  clone.querySelectorAll("button, mat-icon, svg, .material-icons, .google-symbols").forEach((n) => n.remove());
+
+  const tokens = (clone.textContent || "")
+    .split(/[\r\n]+/)
+    .map((s) => s.trim())
+    .filter((s) => s !== "" && !ICON_NOISE_TEXTS.has(s.toLowerCase()));
+
+  if (tokens.length === 1) {
+    const lang = normalizeKnownLanguageName(tokens[0]);
+    if (lang) {
+      prev.remove();
+      return lang;
+    }
+  }
+  return "";
+}
+
 function normalizeCodeBlocks(doc: Document, root: HTMLElement, plainText = ""): void {
   const plainBlocks = extractPlainTextCodeBlocks(plainText);
 
-  const wrappers = Array.from(root.querySelectorAll("ms-code-block, code-block"));
+  const wrappers = Array.from(root.querySelectorAll("ms-code-block, code-block, .md-code-block")).filter(
+    (w) => !w.parentElement?.closest("ms-code-block, code-block, .md-code-block")
+  );
   for (const wrapper of wrappers) {
     if (!wrapper.isConnected) continue;
     const pre = wrapper.querySelector("pre");
@@ -716,7 +864,9 @@ function normalizeCodeBlocks(doc: Document, root: HTMLElement, plainText = ""): 
       // Mermaid / visual diagram blocks rendered as <img> / <svg> inside <ms-code-block>:
       // strip header bar noise (e.g. "图表", "Diagram") while keeping the graphic itself
       wrapper
-        .querySelectorAll('.code-block-header, .code-header, mat-expansion-panel-header, header, [class*="header"]')
+        .querySelectorAll(
+          '.code-block-header, .code-header, .header, [class*="header"], .md-code-block-banner, .md-code-block-banner-wrap, mat-expansion-panel-header, header'
+        )
         .forEach((h) => h.remove());
       continue;
     }
@@ -724,13 +874,14 @@ function normalizeCodeBlocks(doc: Document, root: HTMLElement, plainText = ""): 
 
     const code = pre.querySelector("code");
     const cmContent = pre.querySelector(".cm-content");
-    const rawCode = extractCodeBlockText(cmContent || code || pre);
+    let rawCode = extractCodeBlockText(cmContent || code || pre);
+    rawCode = recoverCollapsedCodeFromPlainText(rawCode, plainText);
     const lang = resolveCodeLanguage(detectCodeLanguage(wrapper, code), rawCode, plainBlocks);
 
     wrapper.replaceWith(buildCleanPre(doc, lang, rawCode));
   }
 
-  // Normalize standard <pre> blocks that are real code (not KaTeX), including ChatGPT CodeMirror 6 <pre>
+  // Normalize standard <pre> blocks that are real code (not KaTeX), including ChatGPT CodeMirror 6 & DeepSeek <pre>
   for (const pre of Array.from(root.querySelectorAll("pre"))) {
     if (!pre.isConnected) continue;
     if (pre.querySelector(".katex, math, annotation")) continue;
@@ -738,19 +889,20 @@ function normalizeCodeBlocks(doc: Document, root: HTMLElement, plainText = ""): 
 
     const code = pre.querySelector("code");
     const cmContent = pre.querySelector(".cm-content");
-    const explicitLang = detectCodeLanguage(pre, code);
+    const explicitLang = detectCodeLanguage(pre, code) || consumePrecedingCodeHeader(pre);
 
     let codeBody: Element = cmContent || code || pre;
     if (codeBody === pre) {
-      // Strip header bars before reading text if there is no inner <code> / .cm-content
+      // Strip only explicit UI header/action elements (NEVER [class*="header"], which matches Prism token table-header!)
       const clone = pre.cloneNode(true) as HTMLElement;
       clone.querySelectorAll(
-        'mat-expansion-panel-header, header, .code-block-header, .code-header, [class*="header"], button, mat-icon, svg, .material-icons, .google-symbols'
+        "mat-expansion-panel-header, header, .code-block-header, .code-header, .md-code-block-banner, .md-code-block-banner-wrap, .md-code-block-action, button, mat-icon, svg, .material-icons, .google-symbols"
       ).forEach((el) => el.remove());
       codeBody = clone;
     }
 
-    const rawCode = extractCodeBlockText(codeBody);
+    let rawCode = extractCodeBlockText(codeBody);
+    rawCode = recoverCollapsedCodeFromPlainText(rawCode, plainText);
     const lang = resolveCodeLanguage(explicitLang, rawCode, plainBlocks);
     pre.replaceWith(buildCleanPre(doc, lang, rawCode));
   }
@@ -760,10 +912,171 @@ function normalizeCodeBlocks(doc: Document, root: HTMLElement, plainText = ""): 
     if (!cm.isConnected || cm.closest("pre")) continue;
     if (cm.classList.contains("cm-content") && cm.closest(".cm-editor")) continue;
 
-    const rawCode = extractCodeBlockText(cm);
+    let rawCode = extractCodeBlockText(cm);
+    rawCode = recoverCollapsedCodeFromPlainText(rawCode, plainText);
     const lang = resolveCodeLanguage(detectCodeLanguage(cm.parentElement || cm, cm), rawCode, plainBlocks);
     cm.replaceWith(buildCleanPre(doc, lang, rawCode));
   }
+}
+
+function encodeUtf8ToBase64(text: string): string {
+  const bytes = new TextEncoder().encode(text);
+  let binary = "";
+  const chunkSize = 0x8000;
+  for (let i = 0; i < bytes.length; i += chunkSize) {
+    binary += String.fromCharCode(...Array.from(bytes.subarray(i, i + chunkSize)));
+  }
+  return btoa(binary);
+}
+
+function parseSvgNumericSize(raw: string | null): number | null {
+  if (!raw) return null;
+  const trimmed = raw.trim();
+  if (!trimmed || trimmed.endsWith("%")) return null;
+  const m = trimmed.match(/^([0-9]+(?:\.[0-9]+)?)/);
+  return m ? Number(m[1]) : null;
+}
+
+function isGraphicSvg(svg: Element): boolean {
+  if (svg.closest("button, mat-icon, .material-icons, .google-symbols, .katex, math, a, .md-code-block-action")) {
+    return false;
+  }
+  const id = svg.getAttribute("id") || "";
+  const cls = svg.getAttribute("class") || "";
+  if (/mermaid/i.test(id) || /mermaid/i.test(cls) || svg.getAttribute("role") === "graphics-document") {
+    return true;
+  }
+  if (svg.querySelector("foreignObject")) {
+    return true;
+  }
+
+  const w = parseSvgNumericSize(svg.getAttribute("width"));
+  const h = parseSvgNumericSize(svg.getAttribute("height"));
+  const vb = (svg.getAttribute("viewBox") || svg.getAttribute("viewbox") || "")
+    .trim()
+    .split(/[\s,]+/)
+    .map(Number);
+  const vbW = vb.length === 4 && Number.isFinite(vb[2]) ? vb[2] : null;
+  const vbH = vb.length === 4 && Number.isFinite(vb[3]) ? vb[3] : null;
+
+  if ((w && w > 48) || (h && h > 48) || (vbW && vbW > 48) || (vbH && vbH > 48)) {
+    return true;
+  }
+
+  const shapeCount = svg.querySelectorAll("path, circle, rect, polygon, polyline, ellipse, line, text").length;
+  const explicitTiny = (w !== null && w <= 32) || (h !== null && h <= 32);
+  return shapeCount >= 3 && !explicitTiny;
+}
+
+function serializeSvgToDataUri(svg: Element): string | null {
+  const clone = svg.cloneNode(true) as Element;
+  clone.querySelectorAll("script").forEach((s) => s.remove());
+  for (const el of [clone, ...Array.from(clone.querySelectorAll("*"))]) {
+    for (const attr of Array.from(el.attributes)) {
+      if (/^on/i.test(attr.name)) {
+        el.removeAttribute(attr.name);
+      }
+    }
+  }
+
+  if (!clone.getAttribute("xmlns")) {
+    clone.setAttribute("xmlns", "http://www.w3.org/2000/svg");
+  }
+
+  const vbRaw = clone.getAttribute("viewBox") || clone.getAttribute("viewbox") || "";
+  const vb = vbRaw.trim().split(/[\s,]+/).map(Number);
+  const vbW = vb.length === 4 && vb[2] > 0 ? vb[2] : null;
+  const vbH = vb.length === 4 && vb[3] > 0 ? vb[3] : null;
+  if (vbRaw && !clone.getAttribute("viewBox")) {
+    clone.removeAttribute("viewbox");
+    clone.setAttribute("viewBox", vbRaw);
+  }
+
+  if (!parseSvgNumericSize(clone.getAttribute("width"))) {
+    clone.setAttribute("width", String(vbW || 640));
+  }
+  if (!parseSvgNumericSize(clone.getAttribute("height"))) {
+    clone.setAttribute("height", String(vbH || 360));
+  }
+
+  for (const fo of Array.from(clone.querySelectorAll("foreignObject"))) {
+    for (const child of Array.from(fo.children)) {
+      if (!child.getAttribute("xmlns")) {
+        child.setAttribute("xmlns", "http://www.w3.org/1999/xhtml");
+      }
+    }
+  }
+
+  const SerializerCtor =
+    clone.ownerDocument?.defaultView?.XMLSerializer ||
+    (typeof XMLSerializer !== "undefined" ? XMLSerializer : null);
+  let xml = SerializerCtor ? new SerializerCtor().serializeToString(clone) : clone.outerHTML;
+  if (!xml) return null;
+
+  if (/\bxlink:/.test(xml) && !/\bxmlns:xlink=/.test(xml)) {
+    xml = xml.replace("<svg", '<svg xmlns:xlink="http://www.w3.org/1999/xlink"');
+  }
+  // Remove duplicate xmlns attributes that JSDOM XMLSerializer can emit alongside setAttribute("xmlns", ...)
+  xml = xml.replace(/<([a-zA-Z0-9:-]+)(\s[^>]*?)>/g, (_m, tagName: string, attrs: string) => {
+    const seen = new Set<string>();
+    const deduped = attrs.replace(/\s+(xmlns(?::[a-zA-Z0-9_-]+)?\s*=\s*"[^"]*")/g, (full, kv: string) => {
+      const key = kv.split("=")[0].trim();
+      if (seen.has(key)) return "";
+      seen.add(key);
+      return full;
+    });
+    return `<${tagName}${deduped}>`;
+  });
+  xml = xml
+    .replace(/\bviewbox=/g, "viewBox=")
+    .replace(/<(br|hr)\b([^>/]*?)>/gi, (_m, tag: string, attrs: string) => `<${tag}${attrs}/>`);
+
+  return `data:image/svg+xml;base64,${encodeUtf8ToBase64(xml)}`;
+}
+
+function convertGraphicSvgsToImages(doc: Document, root: HTMLElement): void {
+  const svgs = Array.from(root.querySelectorAll("svg")).filter((svg) => !svg.parentElement?.closest("svg"));
+  for (const svg of svgs) {
+    if (!svg.isConnected || !isGraphicSvg(svg)) continue;
+    const dataUri = serializeSvgToDataUri(svg);
+    if (!dataUri) continue;
+
+    const idAndClass = `${svg.getAttribute("id") || ""} ${svg.getAttribute("class") || ""}`;
+    const alt = /mermaid/i.test(idAndClass) ? "Mermaid Diagram" : "SVG Graphic";
+    const img = doc.createElement("img");
+    img.setAttribute("src", dataUri);
+    img.setAttribute("alt", alt);
+
+    const parent = svg.parentElement;
+    if (parent && parent.tagName !== "P" && !parent.closest("td, th")) {
+      const p = doc.createElement("p");
+      p.appendChild(img);
+      svg.replaceWith(p);
+    } else {
+      svg.replaceWith(img);
+    }
+  }
+}
+
+const LEAKED_MERMAID_CSS_RE =
+  /#(?:chatgpt-)?mermaid-[a-z0-9_-]+\s*\{[\s\S]*?(?:font-family|stroke-dasharray|stroke-width|fill|@keyframes)/i;
+const LEAKED_MERMAID_MD_LINE_RE =
+  /(?:^|\n)#(?:chatgpt-)?mermaid-[a-z0-9_\\-]+\s*\\?\{[^\n]*(?:font-family|stroke-dasharray|stroke-width|fill|@keyframes)[^\n]*(?:\n|$)/gi;
+
+function stripLeakedMermaidCssInMarkdown(markdown: string): string {
+  const codeBlocks: string[] = [];
+  let safe = markdown.replace(/```[\s\S]*?```/g, (block) => {
+    const key = `SYMERMCODE${codeBlocks.length}END`;
+    codeBlocks.push(block);
+    return key;
+  });
+
+  safe = safe.replace(LEAKED_MERMAID_MD_LINE_RE, "\n\n");
+
+  for (let i = 0; i < codeBlocks.length; i++) {
+    safe = safe.split(`SYMERMCODE${i}END`).join(codeBlocks[i]);
+  }
+  return safe;
 }
 
 function normalizeTaskListCheckboxes(root: HTMLElement): void {
@@ -799,6 +1112,14 @@ function removeUIChrome(root: HTMLElement): void {
   ].join(", ");
 
   root.querySelectorAll(removeSelectors).forEach((el) => el.remove());
+
+  for (const el of Array.from(root.querySelectorAll("p, div, span"))) {
+    if (!el.isConnected || el.closest("pre, code")) continue;
+    const text = (el.textContent || "").trim();
+    if (text && LEAKED_MERMAID_CSS_RE.test(text) && text.startsWith("#")) {
+      el.remove();
+    }
+  }
 
   for (const svg of Array.from(root.querySelectorAll("svg"))) {
     if ((svg.textContent || "").trim() === "") {
@@ -1500,6 +1821,9 @@ export function convertClipboardToMarkdown(
   // 1. Repair paragraphs if input HTML was already split by an earlier DOMParser pass
   repairSplitInlineMathParagraphs(root);
 
+  // 1b. Convert real vector SVGs, Mermaid flowcharts, and charts into embedded SVG images before chrome cleanup
+  convertGraphicSvgsToImages(doc, root);
+
   // 2. Clean code blocks (using explicit attrs/headers, plainText fences, and syntax inference) before removing chrome
   normalizeCodeBlocks(doc, root, plainText);
 
@@ -1553,7 +1877,8 @@ export function convertClipboardToMarkdown(
     markdown = convertPlainMarkdownLatexDelimiters(markdown);
   }
 
-  // 11. Fix CJK bold flanking quotes and normalize blank lines
+  // 11. Strip any leaked Mermaid CSS paragraphs, fix CJK bold flanking quotes, and normalize blank lines
+  markdown = stripLeakedMermaidCssInMarkdown(markdown);
   if (settings.fixCjkBoldQuotes) {
     markdown = fixCjkFlankingBoldInMarkdown(markdown);
   }

@@ -788,4 +788,163 @@ f'(x)&amp;=2x+2
   }
 });
 
+test("16. ChatGPT Mermaid SVG, Vector SVG, & Chart SVG render as embedded SVG images while small icon SVGs & leaked CSS are stripped", () => {
+  const html = `
+    <div data-message-author-role="assistant">
+      <h3>9. Mermaid 流程图</h3>
+      <svg id="chatgpt-mermaid-_r_jc_" viewBox="0 0 420 120">
+        <style>#chatgpt-mermaid-_r_jc_{font-family:sans-serif;}</style>
+        <foreignObject x="10" y="10" width="120" height="40">
+          <div><p>剪贴板 HTML<br>解析</p></div>
+        </foreignObject>
+        <rect x="160" y="10" width="100" height="40" fill="#eee"/>
+        <text x="170" y="35">思源插入</text>
+      </svg>
+      <h3>10. SVG 矢量图形</h3>
+      <svg width="200" height="120" viewBox="0 0 200 120">
+        <circle cx="60" cy="60" r="40" fill="#3b82f6"/>
+        <rect x="120" y="30" width="50" height="50" fill="#10b981"/>
+      </svg>
+      <h3>11. 数据可视化组件</h3>
+      <svg width="400" height="220" viewBox="0 0 400 220">
+        <text x="20" y="20">训练损失</text>
+        <text x="120" y="20">验证损失</text>
+        <polyline points="40,180 140,120 240,70 340,40" fill="none" stroke="#2563eb"/>
+      </svg>
+      <p><button><svg width="16" height="16"><path d="M0 0h16v16z"/></svg>Copy</button></p>
+      <p>#chatgpt-mermaid-_r_fallback_{font-family:-apple-system-body,sans-serif;fill:rgb(13,13,13);}</p>
+    </div>
+  `;
+
+  const lute = realLuteFactory ? realLuteFactory() : null;
+  const md = convertClipboardToMarkdown(html, "", { domParser, lute });
+
+  const dataUriMatches = md.match(/!\[(?:Mermaid Diagram|SVG Graphic)\]\(data:image\/svg\+xml;base64,([A-Za-z0-9+/=]+)\)/g) || [];
+  assert.equal(dataUriMatches.length, 3, `All 3 graphic SVGs (Mermaid, Vector, Chart) must become embedded SVG images:\n${md}`);
+
+  // Decode Mermaid SVG and verify xmlns, viewBox, XHTML foreignObject, self-closed <br/>, and Unicode text
+  const firstB64 = /!\[Mermaid Diagram\]\(data:image\/svg\+xml;base64,([A-Za-z0-9+/=]+)\)/.exec(md)?.[1];
+  assert.ok(firstB64, `Mermaid SVG must be present:\n${md}`);
+  const decodedMermaid = Buffer.from(firstB64, "base64").toString("utf8");
+  assert.ok(decodedMermaid.includes('xmlns="http://www.w3.org/2000/svg"'), decodedMermaid);
+  assert.equal((decodedMermaid.match(/xmlns="http:\/\/www\.w3\.org\/2000\/svg"/g) || []).length, 1, decodedMermaid);
+  assert.ok(decodedMermaid.includes('viewBox="0 0 420 120"'), decodedMermaid);
+  assert.ok(decodedMermaid.includes('width="420"') && decodedMermaid.includes('height="120"'), decodedMermaid);
+  assert.ok(decodedMermaid.includes('xmlns="http://www.w3.org/1999/xhtml"'), decodedMermaid);
+  assert.equal((decodedMermaid.match(/xmlns="http:\/\/www\.w3\.org\/1999\/xhtml"/g) || []).length, 1, decodedMermaid);
+  assert.ok(/<br\s*\/>/.test(decodedMermaid), `XML inside foreignObject must self-close <br/>:\n${decodedMermaid}`);
+  assert.ok(decodedMermaid.includes("剪贴板 HTML"), decodedMermaid);
+
+  // Neither CSS leak nor bare chart axis/label text dump should appear in Markdown
+  assert.ok(!md.includes("font-family"), `Leaked Mermaid CSS must be stripped:\n${md}`);
+  assert.ok(!md.includes("_r_fallback_"), `Fallback leaked CSS paragraph must be stripped:\n${md}`);
+  assert.ok(!/\n训练损失/.test(md), `Chart SVG text must stay inside SVG image, not dumped as text:\n${md}`);
+});
+
+test("17. ChatGPT collapsed Python code blocks recover all newlines/indentation via recursive <div> AND plainText fallback", () => {
+  // Case A: Nested <div> CodeMirror structure with classes stripped
+  const nestedDivHTML = `
+    <div data-message-author-role="assistant">
+      <pre><div><div><div>import numpy as np</div><div><br></div><div>def softmax(x):</div><div>    return np.exp(x) / np.sum(np.exp(x))</div></div></div></pre>
+    </div>
+  `;
+  const lute = realLuteFactory ? realLuteFactory() : null;
+  const mdNested = convertClipboardToMarkdown(nestedDivHTML, "", { domParser, lute });
+  assert.ok(
+    mdNested.includes("```python\nimport numpy as np\n\ndef softmax(x):\n    return np.exp(x) / np.sum(np.exp(x))\n```"),
+    `Recursive div lines must preserve blank line and indentation:\n${mdNested}`
+  );
+
+  // Case B & C: Single-line collapsed <pre><code> paired with multi-line plainText (exact bug3 cases)
+  const collapsedHTML = `
+    <div data-message-author-role="assistant">
+      <pre><code>import numpy as npdef softmax(x):    """计算 Softmax 概率分布"""    exp_x = np.exp(x - np.max(x))    return exp_x / np.sum(exp_x)x = np.array([1.0, 2.0, 3.0])print(softmax(x))</code></pre>
+      <p>对应的 Python 实现：</p>
+      <pre><code>for epoch in range(10):    optimizer.zero_grad()    loss = model(x)    loss.backward()    optimizer.step()</code></pre>
+    </div>
+  `;
+  const plainText = [
+    "import numpy as np",
+    "",
+    "def softmax(x):",
+    '    """计算 Softmax 概率分布"""',
+    "    exp_x = np.exp(x - np.max(x))",
+    "    return exp_x / np.sum(exp_x)",
+    "",
+    "x = np.array([1.0, 2.0, 3.0])",
+    "print(softmax(x))",
+    "",
+    "对应的 Python 实现：",
+    "",
+    "for epoch in range(10):",
+    "    optimizer.zero_grad()",
+    "    loss = model(x)",
+    "    loss.backward()",
+    "    optimizer.step()",
+  ].join("\n");
+
+  const mdRecovered = convertClipboardToMarkdown(collapsedHTML, plainText, { domParser, lute });
+  assert.ok(
+    mdRecovered.includes('```python\nimport numpy as np\n\ndef softmax(x):\n    """计算 Softmax 概率分布"""\n    exp_x = np.exp(x - np.max(x))\n    return exp_x / np.sum(exp_x)\n\nx = np.array([1.0, 2.0, 3.0])\nprint(softmax(x))\n```'),
+    `Collapsed softmax Python must recover exact newlines:\n${mdRecovered}`
+  );
+  assert.ok(
+    mdRecovered.includes("```python\nfor epoch in range(10):\n    optimizer.zero_grad()\n    loss = model(x)\n    loss.backward()\n    optimizer.step()\n```"),
+    `Collapsed training loop must recover newlines & python language:\n${mdRecovered}`
+  );
+});
+
+test("18. DeepSeek code blocks: preserves table-header line 1, detects python/markdown, & removes banner/header paragraphs", () => {
+  const deepseekHTML = `
+    <div class="ds-markdown">
+      <h2>代码块测试</h2>
+      <div class="md-code-block">
+        <div class="md-code-block-banner-wrap">
+          <div class="md-code-block-banner">
+            <div class="md-code-block-infostring">python</div>
+            <div class="md-code-block-action"><button>复制</button><button>下载</button></div>
+          </div>
+        </div>
+        <pre><span class="token keyword">def</span> f(x):
+    <span class="token keyword">return</span> x ** 2  <span class="token comment"># $不是公式$, **不是粗体**</span>
+
+print(f(3))</pre>
+      </div>
+      <div class="md-code-block">
+        <div class="md-code-block-banner-wrap">
+          <div class="md-code-block-banner">
+            <div class="md-code-block-infostring">markdown</div>
+            <div class="md-code-block-action"><button>复制</button><button>下载</button></div>
+          </div>
+        </div>
+        <pre><span class="token table"><span class="token table-header-row"><span class="token table-header important">| 表格 | 在代码块中 |</span></span>
+<span class="token table-line">|---|---|</span>
+| $x$ | 不应渲染为公式 |</span></pre>
+      </div>
+      <div class="header-sibling-case">
+        <div><span>python</span><button>复制</button><button>下载</button></div>
+        <pre><span>x = 42</span>\n<span>print(x)</span></pre>
+      </div>
+    </div>
+  `;
+
+  // Must intercept DeepSeek HTML even with zero math formulas inside prose!
+  assert.equal(shouldTransformClipboard(deepseekHTML, "", ""), true);
+
+  const lute = realLuteFactory ? realLuteFactory() : null;
+  const md = convertClipboardToMarkdown(deepseekHTML, "", { domParser, lute });
+
+  assert.ok(
+    md.includes("```python\ndef f(x):\n    return x ** 2  # $不是公式$, **不是粗体**\n\nprint(f(3))\n```"),
+    `DeepSeek python code block must work:\n${md}`
+  );
+  assert.ok(
+    md.includes("```markdown\n| 表格 | 在代码块中 |\n|---|---|\n| $x$ | 不应渲染为公式 |\n```"),
+    `DeepSeek markdown code block MUST keep line 1 '| 表格 | 在代码块中 |' and detect markdown:\n${md}`
+  );
+  assert.ok(md.includes("```python\nx = 42\nprint(x)\n```"), `Sibling header python must work:\n${md}`);
+  assert.ok(!/\npython\n|\nmarkdown\n/.test(md), `No stray 'python' or 'markdown' paragraphs should leak:\n${md}`);
+  assert.ok(!md.includes("复制") && !md.includes("下载"), `No UI button text should leak:\n${md}`);
+});
+
 

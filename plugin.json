@@ -2,7 +2,7 @@
   "name": "siyuan-aistudio-paste",
   "author": "Lreb2006",
   "url": "https://github.com/Lreb2006/siyuan-aistudio-paste",
-  "version": "1.2.1",
+  "version": "1.3.0",
   "minAppVersion": "3.0.0",
   "backends": [
     "all"
@@ -12,12 +12,12 @@
   ],
   "disabledInPublish": false,
   "displayName": {
-    "default": "AI Studio & ChatGPT Paste",
-    "zh-CN": "AI Studio & ChatGPT 智能粘贴"
+    "default": "Universal AI Smart Paste",
+    "zh-CN": "通用 AI 智能粘贴"
   },
   "description": {
-    "default": "Fix broken KaTeX/MathML & LaTeX \\(...\\)/\\[...\\] formulas, CodeMirror code blocks, and layout when pasting from Google AI Studio, ChatGPT, and AI chat sites into SiYuan Note.",
-    "zh-CN": "修复从 Google AI Studio、ChatGPT 等 AI 对话网页复制粘贴到思源笔记时，数学公式变成 rendered 代码块或 \\(...\\)/\\[...\\] 源码、公式重影、CodeMirror 代码块丢换行及 Mermaid CSS 泄露的问题。"
+    "default": "Universal smart paste for AI chats (Google AI Studio, ChatGPT, DeepSeek, Gemini, Claude, Kimi): restores KaTeX/MathML & LaTeX formulas, preserves CodeMirror/Python newlines, auto-detects code languages, renders SVG/Mermaid/charts, and cleans UI noise.",
+    "zh-CN": "专为思源笔记打造的通用 AI 智能粘贴插件，全面适配 Google AI Studio、ChatGPT、DeepSeek、Gemini、Claude、Kimi 等 AI 对话网页：自动还原数学公式、恢复代码块换行与语言高亮、保留 SVG/Mermaid/可视化图表并清理界面噪点。"
   },
   "readme": {
     "default": "README.md",
@@ -26,12 +26,17 @@
   "icon": "icon.png",
   "preview": "preview.png",
   "keywords": [
-    "AI Studio",
+    "AI",
     "ChatGPT",
+    "DeepSeek",
+    "AI Studio",
     "Gemini",
+    "Claude",
     "KaTeX",
     "MathML",
     "LaTeX",
+    "Mermaid",
+    "SVG",
     "公式粘贴",
     "Markdown"
   ]
