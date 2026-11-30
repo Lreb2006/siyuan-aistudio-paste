@@ -1254,8 +1254,15 @@ function fallbackDOMToMarkdown(node: Node): string {
         .join("\n");
       return `\n\n${items}\n\n`;
     }
+    case "input": {
+      if ((el.getAttribute("type") || "").toLowerCase() === "checkbox") {
+        const isChecked = el.hasAttribute("checked") || (el as HTMLInputElement).checked;
+        return isChecked ? "[X] " : "[ ] ";
+      }
+      return "";
+    }
     case "li":
-      return childrenMd();
+      return childrenMd().replace(/^(\[[Xx ]\])\s+/, "$1 ");
     case "a": {
       const href = el.getAttribute("href") || "";
       const text = childrenMd().trim();
