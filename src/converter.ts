@@ -37,8 +37,14 @@ interface MathTokenEntry {
 const AI_STUDIO_HTML_RE =
   /<ms-(?:katex|cmark-node|code-block|thought-chunk|prompt-chunk|chat-turn|grounding)\b|<(?:pre|code)\b[^>]*\bclass\s*=\s*["'][^"']*\brendered\b|aistudio\.google\.com|<math-(?:inline|block)\b|<model-response\b|\bdata-math\s*=/i;
 
+const CHATGPT_HTML_RE =
+  /chatgpt-mermaid|utm_source=chatgpt|data-message-author-role|class\s*=\s*["'][^"']*\b(?:cm-content|cm-line|cm-editor)\b|\bdata-start\s*=\s*["']\d+["'][^>]*\bdata-end\s*=\s*["']\d+["']/i;
+
 const GENERAL_MATH_HTML_RE =
   /class\s*=\s*["'][^"']*\b(?:katex|katex-display|katex-mathml|math-inline|math-block|math-display|MathJax)\b|<annotation\b[^>]*encoding\s*=\s*["']application\/x-tex["']|<\/?(?:[a-z0-9]+:)?math[\s>]|<mjx-container\b|\bdata-(?:tex|latex)\s*=|<script\b[^>]*type\s*=\s*["']math\/tex/i;
+
+const LATEX_PAREN_BRACKET_RE =
+  /(?<!\\)\\\[[\s\S]+?\\\]|(?<!\\)\\\([^\n]+?\\\)/;
 
 const OFFICE_OR_IDE_HTML_RE =
   /xmlns:(?:w|o|v|x)\s*=|urn:schemas-microsoft-com:office|\bmso-[a-z-]+\s*:|wps-office/i;
@@ -46,6 +52,11 @@ const OFFICE_OR_IDE_HTML_RE =
 const ICON_NOISE_TEXTS = new Set([
   "content_copy",
   "copy",
+  "copy code",
+  "复制代码",
+  "add to chat",
+  "ask chatgpt",
+  "询问 chatgpt",
   "copied",
   "check",
   "download",
@@ -57,6 +68,7 @@ const ICON_NOISE_TEXTS = new Set([
   "wrap_text",
   "open_in_new",
   "edit",
+  "编辑",
   "share",
   "more_vert",
   "use code with caution.",
@@ -101,6 +113,25 @@ const INLINE_FLOW_TAGS = new Set([
   "MATH-INLINE",
 ]);
 
+function hasLatexParenOrBracketMathInText(text: string): boolean {
+  if (!text) return false;
+  const stripped = text
+    .replace(/```[\s\S]*?```/g, "")
+    .replace(/~~~[\s\S]*?~~~/g, "")
+    .replace(/`[^`\n]+`/g, "");
+  return LATEX_PAREN_BRACKET_RE.test(stripped);
+}
+
+function hasLatexParenOrBracketMathInHTML(html: string): boolean {
+  if (!html) return false;
+  const stripped = html
+    .replace(/<pre\b[\s\S]*?<\/pre>/gi, "")
+    .replace(/<code\b[\s\S]*?<\/code>/gi, "")
+    .replace(/<script\b[\s\S]*?<\/script>/gi, "")
+    .replace(/<style\b[\s\S]*?<\/style>/gi, "");
+  return LATEX_PAREN_BRACKET_RE.test(stripped);
+}
+
 /**
  * Check whether a clipboard payload should be intercepted and converted.
  */
@@ -119,15 +150,21 @@ export function shouldTransformClipboard(
     return false;
   }
   if (!html || html.trim() === "") {
-    return force && Boolean(plain && plain.trim() !== "");
+    if (force && Boolean(plain && plain.trim() !== "")) {
+      return true;
+    }
+    return settings.alsoFixGeneralKatex && hasLatexParenOrBracketMathInText(plain);
   }
   if (!force && OFFICE_OR_IDE_HTML_RE.test(html)) {
     return false;
   }
-  if (AI_STUDIO_HTML_RE.test(html)) {
+  if (AI_STUDIO_HTML_RE.test(html) || CHATGPT_HTML_RE.test(html)) {
     return true;
   }
-  if ((settings.alsoFixGeneralKatex || force) && GENERAL_MATH_HTML_RE.test(html)) {
+  if (
+    (settings.alsoFixGeneralKatex || force) &&
+    (GENERAL_MATH_HTML_RE.test(html) || hasLatexParenOrBracketMathInHTML(html))
+  ) {
     return true;
   }
   return force;
@@ -293,6 +330,52 @@ export function repairSplitInlineMathParagraphs(root: HTMLElement): void {
   }
 }
 
+const LANGUAGE_ALIASES: Record<string, string> = {
+  "c++": "cpp",
+  "c#": "csharp",
+  "f#": "fsharp",
+  "纯文本": "text",
+  "plain text": "text",
+  plaintext: "text",
+  txt: "text",
+  js: "javascript",
+  ts: "typescript",
+  py: "python",
+  sh: "bash",
+  tex: "latex",
+};
+
+function normalizeLanguageName(raw: string): string {
+  const cleaned = raw.replace(/^<\/>\s*/, "").trim().toLowerCase();
+  if (!cleaned || cleaned === "rendered" || ICON_NOISE_TEXTS.has(cleaned)) {
+    return "";
+  }
+  const mapped = LANGUAGE_ALIASES[cleaned] ?? cleaned;
+  if (/^[a-z0-9_+#.-]{1,24}$/i.test(mapped) && mapped !== "rendered") {
+    return mapped;
+  }
+  return "";
+}
+
+function detectLanguageInHeaderElement(header: Element): string {
+  const clone = header.cloneNode(true) as HTMLElement;
+  clone.querySelectorAll("button, mat-icon, svg, .material-icons, .google-symbols").forEach((n) => n.remove());
+
+  const leafCandidates = [
+    ...Array.from(clone.querySelectorAll("*")).filter((el) => el.children.length === 0),
+    clone,
+  ];
+  for (const cand of leafCandidates) {
+    const lang = normalizeLanguageName(cand.textContent || "");
+    if (lang) return lang;
+  }
+  for (const line of (clone.textContent || "").split(/\r?\n/)) {
+    const lang = normalizeLanguageName(line);
+    if (lang) return lang;
+  }
+  return "";
+}
+
 function detectCodeLanguage(container: Element, codeEl?: Element | null): string {
   const candidates = [codeEl, container, ...Array.from(container.querySelectorAll("[class]"))].filter(
     Boolean
@@ -303,35 +386,81 @@ function detectCodeLanguage(container: Element, codeEl?: Element | null): string
       el.getAttribute("data-language") ||
       el.getAttribute("data-lang") ||
       el.getAttribute("language");
-    if (dataLang && /^[a-z0-9_+#.-]{1,24}$/i.test(dataLang.trim()) && dataLang.trim() !== "rendered") {
-      return dataLang.trim().toLowerCase();
+    if (dataLang) {
+      const normalized = normalizeLanguageName(dataLang);
+      if (normalized) return normalized;
     }
     const cls = el.getAttribute("class") || "";
     const langMatch = cls.match(/\b(?:language|lang)-([a-z0-9_+#.-]+)\b/i);
-    if (langMatch && langMatch[1].toLowerCase() !== "rendered") {
-      return langMatch[1].toLowerCase();
+    if (langMatch) {
+      const normalized = normalizeLanguageName(langMatch[1]);
+      if (normalized) return normalized;
     }
   }
 
-  // Check AI Studio / Gemini code block header span
-  const header = container.querySelector(
-    '.code-block-header, .code-header, .header, [class*="header"], .language, [class*="lang"]'
-  );
-  if (header) {
-    const clone = header.cloneNode(true) as HTMLElement;
-    clone.querySelectorAll("button, mat-icon, svg, .material-icons, .google-symbols").forEach((n) => n.remove());
-    const rawText = (clone.textContent || "").trim().toLowerCase();
-    if (
-      rawText &&
-      !ICON_NOISE_TEXTS.has(rawText) &&
-      /^[a-z0-9_+#.-]{1,24}$/i.test(rawText) &&
-      rawText !== "rendered"
-    ) {
-      return rawText;
+  // Check AI Studio / Gemini / ChatGPT code block header span or leading bar before code/cm-editor
+  const headerSelectors = [
+    ".code-block-header",
+    ".code-header",
+    ".header",
+    '[class*="header"]',
+    ".language",
+    '[class*="lang"]',
+  ];
+  for (const header of Array.from(container.querySelectorAll(headerSelectors.join(", ")))) {
+    const lang = detectLanguageInHeaderElement(header);
+    if (lang) return lang;
+  }
+
+  const codeBodyEl = container.querySelector("code, .cm-editor, .cm-content");
+  for (const child of Array.from(container.children)) {
+    if (codeBodyEl && (child === codeBodyEl || child.contains(codeBodyEl))) {
+      break;
     }
+    const lang = detectLanguageInHeaderElement(child);
+    if (lang) return lang;
   }
 
   return "";
+}
+
+function extractCodeBlockText(codeRoot: Element): string {
+  const clone = codeRoot.cloneNode(true) as HTMLElement;
+  clone.querySelectorAll("button, mat-icon, svg, .material-icons, .google-symbols").forEach((n) => n.remove());
+
+  const cmLines = Array.from(clone.querySelectorAll(".cm-line"));
+  if (cmLines.length > 0) {
+    const lines = cmLines.map((lineEl) => {
+      lineEl.querySelectorAll("br").forEach((br) => br.remove());
+      return (lineEl.textContent || "").replace(/\r\n/g, "\n").replace(/\u00A0/g, " ");
+    });
+    return lines.join("\n").replace(/\n+$/, "");
+  }
+
+  for (const br of Array.from(clone.querySelectorAll("br"))) {
+    br.replaceWith(clone.ownerDocument.createTextNode("\n"));
+  }
+
+  const childDivs = Array.from(clone.children).filter((c) => c.tagName === "DIV");
+  if (childDivs.length > 1 && childDivs.length === clone.children.length && !clone.querySelector("pre")) {
+    return childDivs
+      .map((d) => (d.textContent || "").replace(/\r\n/g, "\n").replace(/\u00A0/g, " "))
+      .join("\n")
+      .replace(/\n+$/, "");
+  }
+
+  return (clone.textContent || "").replace(/\r\n/g, "\n").replace(/\u00A0/g, " ");
+}
+
+function buildCleanPre(doc: Document, lang: string, rawCode: string): HTMLPreElement {
+  const cleanPre = doc.createElement("pre");
+  const cleanCode = doc.createElement("code");
+  if (lang) {
+    cleanCode.setAttribute("class", `language-${lang}`);
+  }
+  cleanCode.textContent = rawCode.replace(/\r\n/g, "\n");
+  cleanPre.appendChild(cleanCode);
+  return cleanPre;
 }
 
 function normalizeCodeBlocks(doc: Document, root: HTMLElement): void {
@@ -342,33 +471,45 @@ function normalizeCodeBlocks(doc: Document, root: HTMLElement): void {
     if (!pre || pre.querySelector(".katex, annotation")) continue;
 
     const code = pre.querySelector("code");
+    const cmContent = pre.querySelector(".cm-content");
     const lang = detectCodeLanguage(wrapper, code);
+    const rawCode = extractCodeBlockText(cmContent || code || pre);
 
-    // Strip any embedded buttons/icons inside <pre> before reading textContent
-    pre.querySelectorAll("button, mat-icon, .material-icons, .google-symbols").forEach((b) => b.remove());
-    const rawCode = (code || pre).textContent || "";
-
-    const cleanPre = doc.createElement("pre");
-    const cleanCode = doc.createElement("code");
-    if (lang) {
-      cleanCode.setAttribute("class", `language-${lang}`);
-    }
-    cleanCode.textContent = rawCode.replace(/\r\n/g, "\n");
-    cleanPre.appendChild(cleanCode);
-    wrapper.replaceWith(cleanPre);
+    wrapper.replaceWith(buildCleanPre(doc, lang, rawCode));
   }
 
-  // Also normalize standard <pre> blocks that are real code (not KaTeX)
+  // Normalize standard <pre> blocks that are real code (not KaTeX), including ChatGPT CodeMirror 6 <pre>
   for (const pre of Array.from(root.querySelectorAll("pre"))) {
     if (!pre.isConnected) continue;
     if (pre.querySelector(".katex, math, annotation")) continue;
     if ((pre.getAttribute("class") || "").split(/\s+/).includes("rendered")) continue;
 
     const code = pre.querySelector("code");
+    const cmContent = pre.querySelector(".cm-content");
     const lang = detectCodeLanguage(pre, code);
-    if (code && lang && !code.className.includes(`language-${lang}`)) {
-      code.setAttribute("class", `language-${lang}`);
+
+    let codeBody: Element = cmContent || code || pre;
+    if (codeBody === pre) {
+      // Strip header bars before reading text if there is no inner <code> / .cm-content
+      const clone = pre.cloneNode(true) as HTMLElement;
+      clone.querySelectorAll(
+        '.code-block-header, .code-header, [class*="header"], button, mat-icon, svg, .material-icons, .google-symbols'
+      ).forEach((el) => el.remove());
+      codeBody = clone;
     }
+
+    const rawCode = extractCodeBlockText(codeBody);
+    pre.replaceWith(buildCleanPre(doc, lang, rawCode));
+  }
+
+  // Handle partial ChatGPT selections starting inside .cm-editor / .cm-content without an outer <pre>
+  for (const cm of Array.from(root.querySelectorAll(".cm-editor, .cm-content"))) {
+    if (!cm.isConnected || cm.closest("pre")) continue;
+    if (cm.classList.contains("cm-content") && cm.closest(".cm-editor")) continue;
+
+    const lang = detectCodeLanguage(cm.parentElement || cm, cm);
+    const rawCode = extractCodeBlockText(cm);
+    cm.replaceWith(buildCleanPre(doc, lang, rawCode));
   }
 }
 
@@ -387,9 +528,18 @@ function removeUIChrome(root: HTMLElement): void {
     "style",
     "noscript",
     "ms-grounding-sources",
+    'svg[id^="chatgpt-mermaid"]',
+    "svg style",
+    "svg defs",
   ].join(", ");
 
   root.querySelectorAll(removeSelectors).forEach((el) => el.remove());
+
+  for (const svg of Array.from(root.querySelectorAll("svg"))) {
+    if ((svg.textContent || "").trim() === "") {
+      svg.remove();
+    }
+  }
 }
 
 function extractLatexFromElement(el: Element): string | null {
@@ -512,7 +662,90 @@ function tokenizeMathElements(doc: Document, root: HTMLElement): MathTokenEntry[
   return entries;
 }
 
-function cleanGoogleRedirectLinks(root: HTMLElement): void {
+const INLINE_ONLY_MATH_ANCESTOR_SELECTOR = "td, th, h1, h2, h3, h4, h5, h6, a, dt, summary";
+const LEAF_BLOCK_SELECTOR = "p, div, li, blockquote, td, th";
+const NESTED_BLOCK_SELECTOR = "p, div, ul, ol, li, pre, table, blockquote, h1, h2, h3, h4, h5, h6";
+
+function tokenizeLatexDelimitersInDOM(
+  doc: Document,
+  root: HTMLElement,
+  entries: MathTokenEntry[]
+): void {
+  // Normalize <br> inside leaf blocks containing display \[...\] (e.g. ChatGPT blockquotes)
+  for (const el of Array.from(root.querySelectorAll(LEAF_BLOCK_SELECTOR))) {
+    if (!el.isConnected || el.closest("pre, code, script, style, annotation, math")) continue;
+    if (el.querySelector(NESTED_BLOCK_SELECTOR)) continue;
+    const brs = Array.from(el.querySelectorAll("br"));
+    if (brs.length === 0) continue;
+    const text = el.textContent || "";
+    if (!/(?<!\\)\\\[[\s\S]+?\\\]/.test(text)) continue;
+
+    for (const br of brs) {
+      br.replaceWith(doc.createTextNode("\n"));
+    }
+    el.normalize();
+  }
+
+  const delimRe = /((?<!\\)\\\[([\s\S]+?)\\\])|((?<!\\)\\\(([^\n]+?)\\\))/g;
+  const walker = doc.createTreeWalker(root, 4 /* NodeFilter.SHOW_TEXT */);
+  const textNodes: Text[] = [];
+  let current = walker.nextNode();
+  while (current) {
+    const parentEl = current.parentElement;
+    if (
+      parentEl &&
+      !parentEl.closest("pre, code, script, style, annotation, math") &&
+      LATEX_PAREN_BRACKET_RE.test(current.nodeValue || "")
+    ) {
+      textNodes.push(current as Text);
+    }
+    current = walker.nextNode();
+  }
+
+  for (const textNode of textNodes) {
+    const value = textNode.nodeValue || "";
+    const parentEl = textNode.parentElement;
+    if (!parentEl) continue;
+
+    const inTable = Boolean(parentEl.closest("td, th"));
+    const inInlineOnly = Boolean(parentEl.closest(INLINE_ONLY_MATH_ANCESTOR_SELECTOR));
+
+    delimRe.lastIndex = 0;
+    const frag = doc.createDocumentFragment();
+    let lastIndex = 0;
+    let changed = false;
+    let match: RegExpExecArray | null;
+
+    while ((match = delimRe.exec(value)) !== null) {
+      const isDisplayDelim = Boolean(match[1]);
+      const rawLatex = isDisplayDelim ? match[2] : match[4];
+      if (!rawLatex || rawLatex.trim() === "") continue;
+
+      if (match.index > lastIndex) {
+        frag.appendChild(doc.createTextNode(value.slice(lastIndex, match.index)));
+      }
+
+      const token = `SYMATHTK${entries.length}END`;
+      entries.push({
+        token,
+        latex: rawLatex,
+        isBlock: isDisplayDelim && !inInlineOnly,
+        inTable,
+      });
+      frag.appendChild(doc.createTextNode(token));
+      lastIndex = match.index + match[0].length;
+      changed = true;
+    }
+
+    if (!changed) continue;
+    if (lastIndex < value.length) {
+      frag.appendChild(doc.createTextNode(value.slice(lastIndex)));
+    }
+    textNode.replaceWith(frag);
+  }
+}
+
+function cleanRedirectAndTrackingLinks(root: HTMLElement): void {
   for (const a of Array.from(root.querySelectorAll("a[href]"))) {
     const href = a.getAttribute("href") || "";
     try {
@@ -524,7 +757,13 @@ function cleanGoogleRedirectLinks(root: HTMLElement): void {
         const real = url.searchParams.get("q") || url.searchParams.get("url");
         if (real) {
           a.setAttribute("href", real);
+          continue;
         }
+      }
+      const utmSource = url.searchParams.get("utm_source");
+      if (utmSource && utmSource.toLowerCase().includes("chatgpt")) {
+        url.searchParams.delete("utm_source");
+        a.setAttribute("href", url.toString());
       }
     } catch {
       // Ignore malformed URLs
@@ -800,6 +1039,115 @@ function collapseBlankLinesOutsideCode(markdown: string): string {
   return text;
 }
 
+function formatInlineLatexForSiYuan(latex: string, inTable: boolean): string {
+  let inlineTex = latex.trim().replace(/\s*\r?\n\s*/g, " ");
+  if (inTable) {
+    inlineTex = inlineTex.replace(/(?<!\\)\|/g, "\\|");
+  }
+  // SiYuan's Lute treats `$0$` / `$99$` (starting with a digit) as currency prices rather than inline math;
+  // wrapping `{0}` / `{99}` forces Lute to parse `inline-math` while rendering identically in KaTeX.
+  if (/^\d/.test(inlineTex)) {
+    inlineTex = `{${inlineTex}}`;
+  }
+  return `$${inlineTex}$`;
+}
+
+function cleanDisplayLatexLines(latex: string): string {
+  const lines = latex.replace(/\r\n/g, "\n").split("\n");
+  const nonEmpty = lines.filter((l) => l.trim() !== "");
+  const cleanLines =
+    nonEmpty.length > 0 && nonEmpty.every((l) => /^[ \t]*>/.test(l))
+      ? lines.map((l) => l.replace(/^[ \t]*>[ \t]?/, ""))
+      : lines;
+  return cleanLines.join("\n").replace(/^\s*\n+|\n+\s*$/g, "").trim();
+}
+
+function restoreBlockMathToken(markdown: string, token: string, latex: string): string {
+  const cleanLatex = cleanDisplayLatexLines(latex);
+  const lineTokenRe = new RegExp(`(^|\\n)([ \\t]*(?:>[ \\t]*)*)([^\\n]*?)${token}([^\\n]*)`);
+  let result = markdown;
+  let guard = 0;
+
+  while (result.includes(token) && guard++ < 256) {
+    let matched = false;
+    result = result.replace(
+      lineTokenRe,
+      (_full, lead: string, prefix: string, before: string, after: string) => {
+        matched = true;
+        const parts: string[] = [];
+        if (before.trim() !== "") {
+          parts.push(`${prefix}${before.trimEnd()}`);
+        }
+        const mathLines = cleanLatex
+          .split("\n")
+          .map((line) => `${prefix}${line}`)
+          .join("\n");
+        parts.push(`${prefix}$$\n${mathLines}\n${prefix}$$`);
+        if (after.trim() !== "") {
+          parts.push(`${prefix}${after.trimStart()}`);
+        }
+        const separator = prefix.trim() ? `\n${prefix.trimEnd()}\n` : "\n\n";
+        return `${lead}${parts.join(separator)}`;
+      }
+    );
+    if (!matched) break;
+  }
+
+  return result;
+}
+
+function convertPlainMarkdownLatexDelimiters(markdown: string): string {
+  const protectedChunks: string[] = [];
+  const protect = (segment: string) => {
+    const key = `SYPLTK${protectedChunks.length}END`;
+    protectedChunks.push(segment);
+    return key;
+  };
+
+  let safe = markdown
+    .replace(/```[\s\S]*?```/g, protect)
+    .replace(/~~~[\s\S]*?~~~/g, protect)
+    .replace(/\$\$[\s\S]*?\$\$/g, protect)
+    .replace(/\$[^\n$]+?\$/g, protect)
+    .replace(/`[^`\n]+`/g, protect);
+
+  const blockEntries: { token: string; latex: string }[] = [];
+  safe = safe.replace(/(?<!\\)\\\[([\s\S]+?)\\\]/g, (match, inner: string, offset: number, full: string) => {
+    if (!inner || inner.trim() === "") return match;
+    if (!inner.includes("\n")) {
+      const lineStart = full.lastIndexOf("\n", offset - 1) + 1;
+      const lineEnd = full.indexOf("\n", offset + match.length);
+      const line = full.slice(lineStart, lineEnd === -1 ? full.length : lineEnd);
+      if (/^\s*\|/.test(line)) {
+        return formatInlineLatexForSiYuan(inner, true);
+      }
+    }
+    const token = `SYPLBLK${blockEntries.length}END`;
+    blockEntries.push({ token, latex: inner });
+    return token;
+  });
+
+  safe = safe
+    .split("\n")
+    .map((line) => {
+      const inTable = /^\s*\|/.test(line);
+      return line.replace(/(?<!\\)\\\(([^\n]+?)\\\)/g, (match, inner: string) => {
+        if (!inner || inner.trim() === "") return match;
+        return formatInlineLatexForSiYuan(inner, inTable);
+      });
+    })
+    .join("\n");
+
+  for (const entry of blockEntries) {
+    safe = restoreBlockMathToken(safe, entry.token, entry.latex);
+  }
+
+  for (let i = protectedChunks.length - 1; i >= 0; i--) {
+    safe = safe.split(`SYPLTK${i}END`).join(protectedChunks[i]);
+  }
+  return safe;
+}
+
 /**
  * Convert clipboard HTML (and fallback plain text) into clean, SiYuan-ready Markdown.
  */
@@ -811,8 +1159,14 @@ export function convertClipboardToMarkdown(
   const settings: PastePluginSettings = { ...DEFAULT_SETTINGS, ...options.settings };
 
   if (!rawHTML || rawHTML.trim() === "") {
-    const plain = (plainText || "").replace(/\r\n/g, "\n");
-    return settings.fixCjkBoldQuotes ? fixCjkFlankingBoldInMarkdown(plain) : plain;
+    let plain = (plainText || "").replace(/\r\n/g, "\n");
+    if (settings.alsoFixGeneralKatex || options.force) {
+      plain = convertPlainMarkdownLatexDelimiters(plain);
+    }
+    if (settings.fixCjkBoldQuotes) {
+      plain = fixCjkFlankingBoldInMarkdown(plain);
+    }
+    return collapseBlankLinesOutsideCode(plain);
   }
 
   const preSanitized = preSanitizeRawHTML(rawHTML);
@@ -832,12 +1186,12 @@ export function convertClipboardToMarkdown(
   // 2. Clean code blocks before removing generic buttons/icons
   normalizeCodeBlocks(doc, root);
 
-  // 3. Remove UI buttons, Material icons, and grounding noise
+  // 3. Remove UI buttons, Material icons, Mermaid SVG CSS noise, and grounding noise
   removeUIChrome(root);
 
-  // 4. Unwrap Google redirect URLs if enabled
+  // 4. Unwrap Google redirect URLs and ChatGPT tracking parameters if enabled
   if (settings.cleanGoogleRedirect) {
-    cleanGoogleRedirectLinks(root);
+    cleanRedirectAndTrackingLinks(root);
   }
 
   // 5. Convert literal unrendered **“...”** in DOM text nodes into <strong>
@@ -845,8 +1199,9 @@ export function convertClipboardToMarkdown(
     convertUnrenderedCjkQuotedBoldInDOM(doc, root);
   }
 
-  // 6. Tokenize all KaTeX / MathJax / custom math elements into alphanumeric placeholders
+  // 6. Tokenize all KaTeX / MathJax / custom math elements & ChatGPT \(...\)/\[...\] delimiters
   const mathEntries = tokenizeMathElements(doc, root);
+  tokenizeLatexDelimitersInDOM(doc, root, mathEntries);
 
   // 7. Hoist leading/trailing whitespace out of <strong>/<em>/<del> so **...** never breaks
   hoistInlineBoundaryWhitespace(doc, root);
@@ -868,21 +1223,14 @@ export function convertClipboardToMarkdown(
   // 10. Restore math tokens with exact raw LaTeX (use function replacement so $$ is never collapsed to $)
   for (const entry of mathEntries) {
     if (entry.isBlock) {
-      const cleanLatex = entry.latex.replace(/^\s*\n+|\n+\s*$/g, "").trim();
-      const blockRe = new RegExp(`(?:[ \\t]*\\n)*[ \\t]*${entry.token}[ \\t]*(?:\\n[ \\t]*)*`, "g");
-      markdown = markdown.replace(blockRe, () => `\n\n$$\n${cleanLatex}\n$$\n\n`);
+      markdown = restoreBlockMathToken(markdown, entry.token, entry.latex);
     } else {
-      let inlineTex = entry.latex.trim().replace(/\s*\r?\n\s*/g, " ");
-      if (entry.inTable) {
-        inlineTex = inlineTex.replace(/(?<!\\)\|/g, "\\|");
-      }
-      // SiYuan's Lute treats `$0$` / `$99$` (starting with a digit) as currency prices rather than inline math;
-      // wrapping `{0}` / `{99}` forces Lute to parse `inline-math` while rendering identically in KaTeX.
-      if (/^\d/.test(inlineTex)) {
-        inlineTex = `{${inlineTex}}`;
-      }
-      markdown = markdown.split(entry.token).join(`$${inlineTex}$`);
+      markdown = markdown.split(entry.token).join(formatInlineLatexForSiYuan(entry.latex, entry.inTable));
     }
+  }
+
+  if (hasLatexParenOrBracketMathInText(markdown)) {
+    markdown = convertPlainMarkdownLatexDelimiters(markdown);
   }
 
   // 11. Fix CJK bold flanking quotes and normalize blank lines

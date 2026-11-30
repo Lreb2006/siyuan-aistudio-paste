@@ -1,15 +1,15 @@
 {
-  "pluginTitle": "AI Studio Selection Paste",
-  "pasteCleanCommand": "Smart Clean Paste (Fix AI Studio / Web Math)",
+  "pluginTitle": "AI Studio & ChatGPT Paste",
+  "pasteCleanCommand": "Smart Clean Paste (Fix AI Studio / ChatGPT / Web Math)",
   "convertedToast": "✨ Fixed math formulas & Markdown formatting",
-  "settingEnabledTitle": "Enable smart selection paste fix",
-  "settingEnabledDesc": "Automatically restore broken KaTeX/MathML nodes and 'rendered' code blocks into clean Markdown & LaTeX when pasting partial selections from Google AI Studio / Gemini.",
-  "settingGeneralKatexTitle": "Also fix general KaTeX / MathJax web pages",
-  "settingGeneralKatexDesc": "Apply clean formula restoration when copying partial selections from ChatGPT, Claude, DeepSeek, Kimi, and other KaTeX/MathJax sites.",
+  "settingEnabledTitle": "Enable smart AI paste fix",
+  "settingEnabledDesc": "Automatically restore broken KaTeX/MathML nodes, 'rendered' code blocks, ChatGPT \\(...\\)/\\[...\\] delimiters, and CodeMirror blocks into clean Markdown & LaTeX when pasting from Google AI Studio, ChatGPT, or Gemini.",
+  "settingGeneralKatexTitle": "Also fix general KaTeX / MathJax / LaTeX delimiters",
+  "settingGeneralKatexDesc": "Restore KaTeX/MathJax markup and \\(...\\)/\\[...\\] math delimiters when pasting from ChatGPT, Claude, DeepSeek, Kimi, or plain text.",
   "settingFixCjkBoldTitle": "Fix CJK quoted bold delimiters",
   "settingFixCjkBoldDesc": "Fix CommonMark flanking edge cases like **“text”** adjacent to CJK characters so bold renders properly.",
-  "settingCleanRedirectTitle": "Unwrap Google redirect URLs",
-  "settingCleanRedirectDesc": "Automatically unwrap google.com/url?q=... links into direct URLs.",
+  "settingCleanRedirectTitle": "Unwrap Google redirects & tracking params",
+  "settingCleanRedirectDesc": "Automatically unwrap google.com/url?q=... links and strip utm_source=chatgpt.com tracking parameters.",
   "settingShowToastTitle": "Show notification on conversion",
   "settingShowToastDesc": "Display a brief notification whenever a web selection paste is cleaned up."
 }

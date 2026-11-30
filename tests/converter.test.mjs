@@ -442,4 +442,192 @@ test("10. Real Google AI Studio DOM (KaTeX with <annotation> stripped by Angular
   }
 });
 
+test("11. ChatGPT HTML selection: \\(...\\)/\\[...\\], smashed consecutive blocks, blockquotes, tables, & protected LaTeX code", async () => {
+  const katex = (await import("katex")).default;
+
+  const chatgptHTML = `
+    <div data-message-author-role="assistant">
+      <p data-start="10" data-end="180">\\[ 10=1\\times 2^3+0\\times 2^2+1\\times 2^1+0\\times 2^0 \\]一般地，设整数共有 <code>w</code> 位，第 <code>i</code> 位的值为 \\(b_i\\)，每个 \\(b_i\\) 只能是 0 或 1。</p>
+      <p>\\[ x\\mathbin{\\hat{}}0=x \\]\\[ x\\mathbin{\\hat{}}x=0 \\]\\[ (x\\mathbin{\\hat{}}y)\\mathbin{\\hat{}}y=x \\]最后一个性质可以逐位理解。</p>
+      <blockquote>
+        <p><strong>注意：</strong> 当学习率 \\(\\eta\\) 过大时，优化过程可能发散；为了保证收敛，需要合理选择步长：<br>\\[<br>\\eta&gt;0<br>\\]</p>
+      </blockquote>
+      <table>
+        <thead><tr><th>参数</th><th>取值</th></tr></thead>
+        <tbody>
+          <tr><td>学习率</td><td>\\(\\eta=10^{-4}\\)</td></tr>
+          <tr><td>范数</td><td>\\(|x|+|y|\\)</td></tr>
+          <tr><td>盒子</td><td>\\[ \\boxed{\\text{KV Cache} = 2 \\cdot L \\cdot n_{kv} \\cdot d_h \\cdot S \\cdot \\text{bytes}} \\]</td></tr>
+        </tbody>
+      </table>
+      <p>编号公式：\\[ E=mc^2\\tag{1} \\]</p>
+      <pre><code class="language-latex">\\begin{aligned}\na &amp;= b \\\\\nc &amp;= d\n\\end{aligned}\n\\(not_math\\)</code></pre>
+    </div>
+  `;
+
+  assert.equal(shouldTransformClipboard(chatgptHTML, "", ""), true);
+
+  const md = convertClipboardToMarkdown(chatgptHTML, "", {
+    domParser,
+    lute: realLuteFactory ? realLuteFactory() : null,
+  });
+
+  // 1) Smashed consecutive display blocks split cleanly onto separate paragraphs
+  assert.ok(
+    md.includes("$$\n10=1\\times 2^3+0\\times 2^2+1\\times 2^1+0\\times 2^0\n$$\n\n一般地，设整数共有 `w` 位，第 `i` 位的值为 $b_i$，每个 $b_i$ 只能是 0 或 1。"),
+    `Got:\n${md}`
+  );
+  assert.ok(
+    md.includes("$$\nx\\mathbin{\\hat{}}0=x\n$$\n\n$$\nx\\mathbin{\\hat{}}x=0\n$$\n\n$$\n(x\\mathbin{\\hat{}}y)\\mathbin{\\hat{}}y=x\n$$\n\n最后一个性质可以逐位理解。"),
+    `Got:\n${md}`
+  );
+
+  // 2) Blockquote keeps > prefix on every line of the display math block
+  assert.ok(md.includes("> **注意：** 当学习率 $\\eta$ 过大时"), `Got:\n${md}`);
+  assert.ok(md.includes("> $$\n> \\eta>0\n> $$"), `Blockquote math must keep > prefix:\n${md}`);
+
+  // 3) Table cell inline math stays inline with | escaped
+  assert.ok(md.includes("$\\eta=10^{-4}$"), `Got:\n${md}`);
+  assert.ok(md.includes("$\\|x\\|+\\|y\\|$"), `Table pipes must be escaped:\n${md}`);
+  assert.ok(!md.includes("\\["), `No unconverted \\[ should remain outside code:\n${md.replace(/```[\s\S]*?```/g, "")}`);
+
+  // 4) Protected LaTeX code block must NOT be converted to $$...$$
+  assert.ok(
+    md.includes("```latex\n\\begin{aligned}\na &= b \\\\\nc &= d\n\\end{aligned}\n\\(not_math\\)\n```"),
+    `Code block with LaTeX source must stay untouched:\n${md}`
+  );
+
+  // 5) Real SiYuan Lute + KaTeX verification
+  if (realLuteFactory) {
+    const dom = realLuteFactory().Md2BlockDOM(md);
+    const mathBlocks = dom.match(/data-type="NodeMathBlock"/g) || [];
+    const codeBlocks = dom.match(/data-type="NodeCodeBlock"/g) || [];
+    assert.equal(mathBlocks.length, 6, `Expected 6 NodeMathBlocks (4 top + 1 blockquote + 1 tagged):\n${md}`);
+    assert.equal(codeBlocks.length, 1, `Expected 1 preserved LaTeX NodeCodeBlock:\n${md}`);
+  }
+
+  for (const tex of [
+    "10=1\\times 2^3+0\\times 2^2+1\\times 2^1+0\\times 2^0",
+    "x\\mathbin{\\hat{}}0=x",
+    "\\boxed{\\text{KV Cache} = 2 \\cdot L \\cdot n_{kv} \\cdot d_h \\cdot S \\cdot \\text{bytes}}",
+    "E=mc^2\\tag{1}",
+    "\\eta>0",
+  ]) {
+    const rendered = katex.renderToString(tex, { displayMode: true, throwOnError: true });
+    assert.ok(rendered.includes("katex"), `KaTeX should render ${tex}`);
+  }
+});
+
+test("12. ChatGPT CodeMirror 6 (.cm-content/.cm-line), header languages, Mermaid SVG <style> cleanup, & utm_source", () => {
+  const html = `
+    <div data-message-author-role="assistant">
+      <pre>
+        <div class="flex items-center justify-between">
+          <div>python</div>
+          <button>Add to chat</button>
+          <button>Copy code</button>
+        </div>
+        <div class="cm-editor">
+          <div class="cm-content">
+            <div class="cm-line">import numpy as np</div>
+            <div class="cm-line">def softmax(x):</div>
+            <div class="cm-line">    return np.exp(x) / np.sum(np.exp(x))</div>
+          </div>
+        </div>
+      </pre>
+      <pre>
+        <div><div>&lt;/&gt; C++</div><button>复制代码</button></div>
+        <div class="cm-content">
+          <div class="cm-line">int lowbit(int x) {</div>
+          <div class="cm-line">    return x &amp; -x;</div>
+          <div class="cm-line">}</div>
+        </div>
+      </pre>
+      <pre>
+        <div><div>纯文本</div><button>Copy code</button></div>
+        <div class="cm-content">
+          <div class="cm-line">位编号   3  2  1  0</div>
+          <div class="cm-line">这一位的值 1  0  1  0</div>
+        </div>
+      </pre>
+      <svg id="chatgpt-mermaid-_r_1ud_"><style>#chatgpt-mermaid-_r_1ud_{font-family:sans-serif;}</style><g></g></svg>
+      <p>参考 <a href="https://example.com/paper?id=1&amp;utm_source=chatgpt.com">Paper</a></p>
+    </div>
+  `;
+
+  assert.equal(shouldTransformClipboard(html, "", ""), true);
+
+  const md = convertClipboardToMarkdown(html, "", {
+    domParser,
+    lute: realLuteFactory ? realLuteFactory() : null,
+  });
+
+  assert.ok(
+    md.includes("```python\nimport numpy as np\ndef softmax(x):\n    return np.exp(x) / np.sum(np.exp(x))\n```"),
+    `CodeMirror Python lines must not collapse:\n${md}`
+  );
+  assert.ok(
+    md.includes("```cpp\nint lowbit(int x) {\n    return x & -x;\n}\n```"),
+    `C++ header should normalize to cpp:\n${md}`
+  );
+  assert.ok(
+    md.includes("```text\n位编号   3  2  1  0\n这一位的值 1  0  1  0\n```"),
+    `纯文本 header should normalize to text:\n${md}`
+  );
+  assert.ok(!md.includes("Add to chat") && !md.includes("Copy code") && !md.includes("复制代码"), `No button noise:\n${md}`);
+  assert.ok(!md.includes("chatgpt-mermaid") && !md.includes("font-family"), `Mermaid SVG <style> CSS must be stripped:\n${md}`);
+  assert.ok(md.includes("[Paper](https://example.com/paper?id=1)"), `utm_source=chatgpt.com must be stripped:\n${md}`);
+});
+
+test("13. ChatGPT plain-text Copy button (rawHTML empty) converts \\(...\\)/\\[...\\] while protecting fenced/inline code", () => {
+  const plainWithMath = [
+    "已知 \\(f(x)=x^2+2x+1\\)，并且有",
+    "",
+    "\\[",
+    "E = mc^2",
+    "\\]",
+    "",
+    "> 注意：当 \\(\\eta\\) 很大时",
+    "> \\[",
+    "> \\eta > 0",
+    "> \\]",
+    "",
+    "| 参数 | 值 |",
+    "| --- | --- |",
+    "| 范数 | \\(|x| + |y|\\) |",
+    "| 步长 | \\(\\eta = 10^{-4}\\) |",
+    "",
+    "```latex",
+    "\\(keep_in_code\\)",
+    "\\[",
+    "a = b",
+    "\\]",
+    "```",
+    "",
+    "行内源码 `\\[keep_inline\\]` 也不能改。",
+  ].join("\n");
+
+  assert.equal(shouldTransformClipboard("", plainWithMath, ""), true);
+  assert.equal(shouldTransformClipboard("", "plain text without any math", ""), false);
+  assert.equal(shouldTransformClipboard("", "```\n\\(only_in_code\\)\n```", ""), false);
+  assert.equal(shouldTransformClipboard("", "only `\\[in_inline_code\\]` here", ""), false);
+
+  const md = convertClipboardToMarkdown("", plainWithMath);
+  assert.ok(md.includes("已知 $f(x)=x^2+2x+1$，并且有"), `Got:\n${md}`);
+  assert.ok(md.includes("$$\nE = mc^2\n$$"), `Got:\n${md}`);
+  assert.ok(md.includes("> 注意：当 $\\eta$ 很大时\n> $$\n> \\eta > 0\n> $$"), `Got:\n${md}`);
+  assert.ok(md.includes("| 范数 | $\\|x\\| + \\|y\\|$ |"), `Got:\n${md}`);
+  assert.ok(md.includes("| 步长 | $\\eta = 10^{-4}$ |"), `Got:\n${md}`);
+  assert.ok(md.includes("```latex\n\\(keep_in_code\\)\n\\[\na = b\n\\]\n```"), `Got:\n${md}`);
+  assert.ok(md.includes("行内源码 `\\[keep_inline\\]` 也不能改。"), `Got:\n${md}`);
+
+  if (realLuteFactory) {
+    const dom = realLuteFactory().Md2BlockDOM(md);
+    const mathBlocks = dom.match(/data-type="NodeMathBlock"/g) || [];
+    const codeBlocks = dom.match(/data-type="NodeCodeBlock"/g) || [];
+    assert.equal(mathBlocks.length, 2, `Plain copy should produce 2 NodeMathBlocks:\n${md}`);
+    assert.equal(codeBlocks.length, 1, `Plain copy should preserve 1 LaTeX NodeCodeBlock:\n${md}`);
+  }
+});
+
 

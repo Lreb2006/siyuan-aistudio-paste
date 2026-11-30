@@ -2,7 +2,7 @@
   "name": "siyuan-aistudio-paste",
   "author": "Lreb2006",
   "url": "https://github.com/Lreb2006/siyuan-aistudio-paste",
-  "version": "1.1.0",
+  "version": "1.2.0",
   "minAppVersion": "3.0.0",
   "backends": [
     "all"
@@ -12,12 +12,12 @@
   ],
   "disabledInPublish": false,
   "displayName": {
-    "default": "AI Studio Selection Paste",
-    "zh-CN": "AI Studio 选区智能粘贴"
+    "default": "AI Studio & ChatGPT Paste",
+    "zh-CN": "AI Studio & ChatGPT 智能粘贴"
   },
   "description": {
-    "default": "Fix broken KaTeX/MathML formulas and layout when pasting partial selections from Google AI Studio and AI chat sites into SiYuan Note.",
-    "zh-CN": "修复从 Google AI Studio 等 AI 对话网页局部选中复制粘贴到思源笔记时，数学公式变成 rendered 代码块、公式重影及行内公式断行的问题。"
+    "default": "Fix broken KaTeX/MathML & LaTeX \\(...\\)/\\[...\\] formulas, CodeMirror code blocks, and layout when pasting from Google AI Studio, ChatGPT, and AI chat sites into SiYuan Note.",
+    "zh-CN": "修复从 Google AI Studio、ChatGPT 等 AI 对话网页复制粘贴到思源笔记时，数学公式变成 rendered 代码块或 \\(...\\)/\\[...\\] 源码、公式重影、CodeMirror 代码块丢换行及 Mermaid CSS 泄露的问题。"
   },
   "readme": {
     "default": "README.md",
@@ -27,6 +27,7 @@
   "preview": "preview.png",
   "keywords": [
     "AI Studio",
+    "ChatGPT",
     "Gemini",
     "KaTeX",
     "MathML",

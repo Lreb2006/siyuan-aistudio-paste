@@ -1,15 +1,15 @@
 {
-  "pluginTitle": "AI Studio 选区智能粘贴",
-  "pasteCleanCommand": "智能清洗粘贴（修复 AI Studio / 网页公式）",
+  "pluginTitle": "AI Studio & ChatGPT 智能粘贴",
+  "pasteCleanCommand": "智能清洗粘贴（修复 AI Studio / ChatGPT / 网页公式）",
   "convertedToast": "✨ 已自动修复选区公式与 Markdown 排版",
-  "settingEnabledTitle": "启用选区公式智能粘贴修复",
-  "settingEnabledDesc": "粘贴来自 Google AI Studio / Gemini 等网页的局部选区时，自动将破损的 rendered 代码块与 KaTeX 节点还原为标准 LaTeX 公式和整洁 Markdown。",
-  "settingGeneralKatexTitle": "兼容其他含 KaTeX / MathJax 公式的网页",
-  "settingGeneralKatexDesc": "开启后，从 ChatGPT、Claude、DeepSeek、Kimi、知乎等包含标准 KaTeX / MathJax 公式标注的网页复制局部内容时，也会自动还原公式排版。",
+  "settingEnabledTitle": "启用 AI 对话选区公式智能粘贴修复",
+  "settingEnabledDesc": "粘贴来自 Google AI Studio / ChatGPT / Gemini 等网页的选区或复制内容时，自动将破损的 rendered 代码块、\\(...\\)/\\[...\\] 公式、CodeMirror 代码块及 KaTeX 节点还原为标准 LaTeX 公式和整洁 Markdown。",
+  "settingGeneralKatexTitle": "兼容其他含 KaTeX / MathJax / LaTeX 公式的内容",
+  "settingGeneralKatexDesc": "开启后，从 ChatGPT、Claude、DeepSeek、Kimi、知乎等包含标准 KaTeX / MathJax 或 \\(...\\)/\\[...\\] 公式的网页或纯文本复制内容时，也会自动还原公式排版。",
   "settingFixCjkBoldTitle": "修复中文引号/括号加粗语法",
   "settingFixCjkBoldDesc": "自动修复如 **“减去一项，再补回一项”** 因紧邻中文字符导致无法渲染为粗体的问题。",
-  "settingCleanRedirectTitle": "清理解包 Google 重定向链接",
-  "settingCleanRedirectDesc": "将 google.com/url?q=... 跳转包装链接自动还原为真实目标网址。",
+  "settingCleanRedirectTitle": "清理 Google 重定向及追踪链接参数",
+  "settingCleanRedirectDesc": "将 google.com/url?q=... 跳转包装链接自动还原为真实网址，并移除链接中的 utm_source=chatgpt.com 等追踪参数。",
   "settingShowToastTitle": "转换时显示轻提示",
   "settingShowToastDesc": "每次成功拦截并修复网页选区粘贴后，在思源笔记右上角显示简短提示。"
 }
